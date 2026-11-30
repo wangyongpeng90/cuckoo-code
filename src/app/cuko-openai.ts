@@ -200,6 +200,8 @@ export function backfillSentRows(rows: BackfillRow[], systemPrompt: string, opti
 export interface SentRow {
   sent_role?: string | null;
   sent_text?: string | null;
+  /** [261130-h4n8qw] 该行固化的附件清单（SentAttachment[] 的 JSON）；没有就是 null */
+  sent_attachments?: string | null;
 }
 
 export interface ChatMessage {
@@ -207,20 +209,256 @@ export interface ChatMessage {
   content: string;
 }
 
+/** [261130-h4n8qw] Chat Completions 的内容分段：文本段 + 图片段 */
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+/** [261130-h4n8qw] 真正发出去的 message：没有图片附件时 content 仍是字符串（与旧行为逐字节一致） */
+export interface ChatRequestMessage {
+  role: SentRole;
+  content: string | ChatContentPart[];
+}
+
 /** 原文按落库顺序重放成 messages；相邻同角色用空行合并（只在末尾追加，前缀不变） */
 export function buildChatMessages(rows: SentRow[]): ChatMessage[] {
-  const out: ChatMessage[] = [];
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (!row) continue;
-    const text = row.sent_text;
-    if (typeof text !== 'string' || text === '') continue;
-    const role = row.sent_role === 'assistant' ? 'assistant' : row.sent_role === 'user' ? 'user' : null;
-    if (!role) continue;
-    const last = out[out.length - 1];
-    if (last && last.role === role) last.content = last.content + '\n\n' + text;
-    else out.push({ role, content: text });
+  return groupSentRows(rows)
+    .filter((g) => g.text !== '')
+    .map((g) => ({ role: g.role, content: g.text }));
+}
+
+// ================= [261130-h4n8qw-cuko-openai-attachments] 附件进请求体 =================
+// 设计见 docs/requirements/261130-h4n8qw-cuko-openai-attachments.md：
+// 图片发 data URL、其他文件发句柄文本。两者都由「每行固化的附件清单」纯函数派生，
+// 所以同一段历史每轮重放出来的请求逐字节相同（前缀缓存），详见档案「缓存策略」一节。
+
+/** 落库里的一条附件清单项：用户消息落库时算好写死，之后重放只读它，不再回看原文件 */
+export interface SentAttachment {
+  filename: string;
+  mimeType: string;
+  /** 相对 <userData>/cuko-attachments 的路径 */
+  path: string;
+  /** 原始字节数 */
+  bytes: number;
+  /** 原始字节 sha256 的前 12 位；缺失时句柄文案里不出现这一段 */
+  sha256: string;
+  /** 图片规范化（压缩）后的相对路径；没有就是原图直接发 */
+  normPath?: string;
+  /** 规范化后的字节数 */
+  normBytes?: number;
+}
+
+/** 落库内容里解析出来的一条附件（还没算大小和哈希） */
+export interface StoredAttachmentMeta {
+  filename: string;
+  mimeType: string;
+  path: string;
+}
+
+/** 只有相对路径才是本地附件；data:/blob:/http(s) 一律不算 */
+function isLocalRelPath(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && !/^(?:data|blob):/i.test(value) && !/^(?:https?:)?\/\//i.test(value);
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+  avif: 'image/avif',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  json: 'application/json',
+  csv: 'text/csv',
+};
+
+/** 能按 image_url 发出去的格式：只认兼容接口真接收的四种，svg/bmp 一律当普通文件 */
+const IMAGE_INPUT_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+/** 附件类型：先看声明，没声明按扩展名猜（与界面 use-attachment-src 的规则一致） */
+export function attachmentMime(att: { filename?: string; mimeType?: string; path?: string }): string {
+  const declared = String(att.mimeType || '').trim().toLowerCase();
+  if (declared) return declared;
+  const ext = (/\.([a-z0-9]+)$/i.exec(String(att.filename || att.path || '')) || [])[1];
+  return ext ? MIME_BY_EXT[ext.toLowerCase()] || 'application/octet-stream' : 'application/octet-stream';
+}
+
+/** 能不能按图片发 */
+export function isImageAttachment(att: { filename?: string; mimeType?: string; path?: string }): boolean {
+  return IMAGE_INPUT_MIMES.includes(attachmentMime(att));
+}
+
+/** 字节数文案；同一份文件永远得到同一个字符串 */
+export function formatAttachmentBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '大小未知';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+/**
+ * 句柄文本：普通文件不内联字节，只告诉模型文件在哪、多大、怎么读。
+ * 文案必须恒定——不许出现时间、随机 id、轮次，否则每轮请求都不同，前缀缓存全废。
+ */
+export function buildAttachmentHandleText(att: SentAttachment, absPath: string): string {
+  const size = formatAttachmentBytes(att.normBytes ?? att.bytes);
+  const digest = att.sha256 ? '，sha256: ' + att.sha256 : '';
+  return '[附件] ' + att.filename + '（' + size + '，' + attachmentMime(att) + digest + '）\n路径: ' + absPath + '\n需要内容时用 read / pwsh 按路径读取。';
+}
+
+/** 用户消息落库内容 → 附件元数据（{v:1,...} 与早期 file part 数组都认） */
+export function parseStoredAttachmentMeta(raw: string): StoredAttachmentMeta[] {
+  const t = String(raw ?? '').trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) return [];
+  let parsed: any;
+  try {
+    parsed = JSON.parse(t);
+  } catch {
+    return [];
+  }
+  if (Array.isArray(parsed)) {
+    const isParts = parsed.length > 0 && parsed.every((p: any) => p && typeof p === 'object' && typeof p.type === 'string');
+    if (!isParts) return [];
+    return parsed
+      .filter((p: any) => p.type === 'file' && isLocalRelPath(p.data))
+      .map((p: any, i: number) => ({
+        filename: String(p.filename || 'attachment-' + (i + 1)),
+        mimeType: String(p.mimeType || ''),
+        path: String(p.data),
+      }));
+  }
+  if (parsed && typeof parsed === 'object' && parsed.v === 1 && Array.isArray(parsed.attachments)) {
+    return parsed.attachments
+      .filter((a: any) => a && typeof a === 'object' && isLocalRelPath(a.path))
+      .map((a: any, i: number) => ({
+        filename: String(a.filename || 'attachment-' + (i + 1)),
+        mimeType: String(a.mimeType || ''),
+        path: String(a.path),
+      }));
+  }
+  return [];
+}
+
+/** 库里的清单 JSON → 数组；坏数据当没有附件，绝不让它把整轮请求打挂 */
+export function parseSentAttachments(raw: unknown): SentAttachment[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  let parsed: any;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const out: SentAttachment[] = [];
+  for (const a of parsed) {
+    if (!a || typeof a !== 'object' || !isLocalRelPath(a.path)) continue;
+    const item: SentAttachment = {
+      filename: String(a.filename || 'attachment'),
+      mimeType: String(a.mimeType || ''),
+      path: String(a.path),
+      bytes: typeof a.bytes === 'number' && Number.isFinite(a.bytes) ? a.bytes : 0,
+      sha256: String(a.sha256 || ''),
+    };
+    if (isLocalRelPath(a.normPath)) item.normPath = String(a.normPath);
+    if (typeof a.normBytes === 'number' && Number.isFinite(a.normBytes)) item.normBytes = a.normBytes;
+    out.push(item);
   }
   return out;
+}
+
+interface SentGroupRow {
+  row: SentRow;
+  text: string;
+  atts: SentAttachment[];
+}
+
+interface SentGroup {
+  role: SentRole;
+  text: string;
+  items: SentGroupRow[];
+}
+
+/** 按落库顺序分组：相邻同角色合并、空行跳过；有附件没文本的行保留（纯附件消息） */
+function groupSentRows(rows: SentRow[]): SentGroup[] {
+  const out: SentGroup[] = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row) continue;
+    const text = typeof row.sent_text === 'string' ? row.sent_text : '';
+    const atts = parseSentAttachments(row.sent_attachments);
+    if (text === '' && atts.length === 0) continue;
+    const role: SentRole | null = row.sent_role === 'assistant' ? 'assistant' : row.sent_role === 'user' ? 'user' : null;
+    if (!role) continue;
+    const item: SentGroupRow = { row, text, atts };
+    const last = out[out.length - 1];
+    if (last && last.role === role) {
+      if (text !== '') last.text = last.text === '' ? text : last.text + '\n\n' + text;
+      last.items.push(item);
+    } else {
+      out.push({ role, text, items: [item] });
+    }
+  }
+  return out;
+}
+
+/** 重放时需要的两件外部能力：路径换算、图片字节读取（纯函数不碰文件系统） */
+export interface AttachmentAssembly {
+  /** 清单里的相对路径 → 绝对路径 */
+  resolveAbsPath: (relPath: string) => string;
+  /** 图片 → data URL；文件缺失或损坏返回 null（此时降级成句柄文本） */
+  loadImageDataUrl: (att: SentAttachment, absPath: string) => string | null;
+  /** 模型不支持看图时置 false：图片也走句柄文本 */
+  imagesAllowed?: boolean;
+}
+
+/**
+ * 原文行 → 真正发出去的 messages。
+ * 没有图片的行输出字符串 content（与 buildChatMessages 逐字节一致）；
+ * 有图片的行输出 [文本段, image_url...]，图片按行序、行内清单序追加。
+ *
+ * 两条铁律，改这里之前先读档案「缓存策略」：
+ * 1. 同一段历史重放两次必须得到完全相同的字节，否则前缀缓存全废（多一个空格都不行）；
+ * 2. 文档永不内联字节——只发句柄文本，只有图片才进 content 数组。
+ */
+export function buildChatMessagesWithAttachments(rows: SentRow[], assembly: AttachmentAssembly): ChatRequestMessage[] {
+  const out: ChatRequestMessage[] = [];
+  for (const group of groupSentRows(rows)) {
+    const images: string[] = [];
+    const handles: string[] = [];
+    for (const item of group.items) {
+      for (const att of item.atts) {
+        const absPath = assembly.resolveAbsPath(att.path);
+        const dataUrl = assembly.imagesAllowed === false || !isImageAttachment(att) ? null : assembly.loadImageDataUrl(att, absPath);
+        if (dataUrl) images.push(dataUrl);
+        else handles.push(buildAttachmentHandleText(att, absPath));
+      }
+    }
+    const text = [group.text, ...handles].filter((s) => s !== '').join('\n\n');
+    if (images.length === 0) {
+      if (text !== '') out.push({ role: group.role, content: text });
+      continue;
+    }
+    const parts: ChatContentPart[] = text === '' ? [] : [{ type: 'text', text }];
+    for (const url of images) parts.push({ type: 'image_url', image_url: { url } });
+    out.push({ role: group.role, content: parts });
+  }
+  return out;
+}
+
+/** 400 报错是否在说「我不吃图片」——用于自动降级成句柄文本重发 */
+export function isImageRejection(text: string): boolean {
+  return /image_url|image|图片|multimodal|vision|unknown variant|unsupported content|invalid content/i.test(String(text ?? ''));
+}
+
+/** 请求原文里的图片 base64 换成摘要：日志表不能一条几 MB，排查只需要知道「发了、多大」 */
+export function redactImageBase64(body: string): string {
+  return String(body ?? '').replace(
+    /data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)/gi,
+    (_match, mime: string, data: string) => 'data:' + mime + ';base64,<已省略 ' + Math.floor((data.length * 3) / 4) + ' 字节>',
+  );
 }
 
 // ================= 请求体 =================
@@ -241,7 +479,7 @@ export interface ReasoningRequest {
 
 export interface ChatBodyOptions {
   model: string;
-  messages: ChatMessage[];
+  messages: ChatRequestMessage[];
   extraParams?: Record<string, any> | null;
   maxTokens?: number | null;
   reasoning?: ReasoningRequest | null;
