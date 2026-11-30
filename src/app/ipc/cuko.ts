@@ -15,8 +15,8 @@ import { jsRunner } from '../../tools/index.js';
 import { pickJsResultPhrase } from '../../overlay/js-result-phrases.js';
 import { nowLocalIso } from '../../infra/time.js';
 import { splitPromptByH1 } from '../cuko-run-protocol.js';
-import { readAttachmentBase64 } from '../cuko-attachments.js';
-import { normalizeProtocol, joinApiUrl, parseJsonObjectParam, parseModelList, guessProtocolFromModelList, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
+import { attachmentsRoot, readAttachmentBase64, removeSessionAttachments, sweepAttachments } from '../cuko-attachments.js';
+import { normalizeProtocol, joinApiUrl, parseJsonObjectParam, parseModelList, guessProtocolFromModelList, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch, parseSentAttachments, parseStoredAttachmentMeta } from '../cuko-openai.js';
 import type { ProtocolGuess } from '../cuko-openai.js';
 import type { ListedModel } from '../cuko-openai.js';
 import { getEncryptionStatus, encryptSecret, decryptSecret, isEncryptedSecret, readProviderSecret, maskSecret, migratePlaintextSecrets } from '../secrets.js';
@@ -154,6 +154,32 @@ function mergeFetchedForForm(current: any[], listed: ListedModel[]): any[] {
 }
 
 export function registerCukoIpc(): void {
+  // [261130-sweep-cuko-attachments] 启动时清一次孤儿附件：会话已删的目录、没被任何消息引用的残渣。
+  // 只碰根目录内的相对路径；零拷贝文档的绝对路径在根目录之外，扫不到。失败只记日志。
+  try {
+    const db = getDb();
+    if (db) {
+      const live = (db.prepare('SELECT id FROM cuko_sessions').all() as any[]).map((r) => String(r.id));
+      const refs: string[] = [];
+      // 引用有两个来源：sent_attachments（两种协议都写）与早期只存在 content 里的 file part
+      const rows = db.prepare("SELECT sent_attachments, content FROM cuko_messages WHERE (sent_attachments IS NOT NULL AND sent_attachments != '') OR content LIKE '[%' OR content LIKE '{%'").all() as any[];
+      for (const row of rows) {
+        for (const att of parseSentAttachments(row.sent_attachments)) {
+          refs.push(att.path.replace(/\\/g, '/'));
+          if (att.normPath) refs.push(att.normPath.replace(/\\/g, '/'));
+        }
+        for (const meta of parseStoredAttachmentMeta(row.content)) {
+          refs.push(String(meta.path).replace(/\\/g, '/'));
+        }
+      }
+      const st = sweepAttachments(attachmentsRoot(), live, refs);
+      if (st.removedDirs || st.removedFiles) {
+        console.log('[Cuko] 清理孤儿附件：目录 ' + st.removedDirs + '，文件 ' + st.removedFiles + '，释放 ' + st.freedBytes + ' B');
+      }
+    }
+  } catch (err: any) {
+    console.error('[Cuko] 清理孤儿附件失败:', (err && err.message) || err);
+  }
   // ====== 市场 ======
   ipcMain.handle('cuko:market-list', async (_event: any, topic: string) => {
     try {
@@ -574,6 +600,8 @@ export function registerCukoIpc(): void {
     // [261126-q7mxk2-cuko-message-queue] 会话删了，它的排队消息也清掉
     cukoQueue.clear(sessionId);
     db.prepare('DELETE FROM cuko_sessions WHERE id = ?').run(sessionId);
+    // [261130-sweep-cuko-attachments] 会话没了，它的附件目录一起清掉（O(1)，不扫盘）
+    removeSessionAttachments(attachmentsRoot(), sessionId);
     return { success: true };
   });
 
@@ -667,7 +695,6 @@ export function registerCukoIpc(): void {
   // ====== 附件管理 ======
   // 原文件落盘：<userData>/cuko-attachments/<sessionId>/<messageId>/<index>.<ext>
   // 消息里只存相对路径，换模型 / 换供应商后历史附件依然可读（见需求档案 261109-8ms69z）
-  const attachmentsRoot = () => require('node:path').join(require('electron').app.getPath('userData'), 'cuko-attachments');
   const safeSegment = (v: string) => String(v || '').replace(/[^a-zA-Z0-9_-]/g, '');
 
   ipcMain.handle('cuko:save-attachments', async (_event: any, sessionId: string, messageId: string, files: Array<{ filename: string; mimeType: string; data: string; absPath?: string }>) => {
