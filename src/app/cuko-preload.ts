@@ -4,7 +4,7 @@
  * docs/requirements/261109-8ms69z-cuko-api.md
  */
 
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 contextBridge.exposeInMainWorld('cukoAPI', {
   getConfig: () => ipcRenderer.invoke('cuko:get-config'),
@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld('cukoAPI', {
   saveMessage: (msg: any) => ipcRenderer.invoke('cuko:save-message', msg),
   saveAttachments: (sessionId: string, messageId: string, files: any[]) => ipcRenderer.invoke('cuko:save-attachments', sessionId, messageId, files),
   readAttachment: (relPath: string) => ipcRenderer.invoke('cuko:read-attachment', relPath),
+  // [261130-h4n8qw] 本地文件真实路径：Electron 32+ 移除了 File.path，只有 webUtils 这条路
+  getFilePath: (file: File) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
 
   // ====== 后台运行（主进程跑，窗口关掉也继续） ======
   startRun: (params: any) => ipcRenderer.invoke('cuko:start-run', params),

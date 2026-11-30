@@ -44,5 +44,6 @@
 | 261123-q4h7tn-cuko-openai | feature | [Cuko 接入 OpenAI 兼容接口（Chat Completions）](./261123-q4h7tn-cuko-openai.md) | review | feat/261123-q4h7tn-cuko-openai | 2026-11-24 |
 | 261126-q7mxk2-cuko-message-queue | feature | [Cuko 消息发送队列与插话](./261126-q7mxk2-cuko-message-queue.md) | done | feat/261126-q7mxk2-cuko-message-queue | 2026-11-26 |
 | 261127-w3pd8n-cuko-default-workspace | fix | [Cuko 小问题修复（默认工作区 / 启动只开 Cuko / 未选模型弹窗）](./261127-w3pd8n-cuko-default-workspace.md) | done | fix/261127-w3pd8n-cuko-default-workspace | 2026-11-27 |
+| 261130-h4n8qw-cuko-openai-attachments | feature | [Cuko OpenAI 协议支持附件（图片直发 / 其他文件句柄文本）](./261130-h4n8qw-cuko-openai-attachments.md) | review | feat/261130-h4n8qw-cuko-openai-attachments | 2026-11-30 |
 
-共 39 个需求。
+共 40 个需求。

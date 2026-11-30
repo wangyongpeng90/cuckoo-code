@@ -139,6 +139,8 @@ declare global {
       saveMessage: (msg: any) => Promise<{ success: boolean }>;
       saveAttachments: (sessionId: string, messageId: string, files: any[]) => Promise<{ success: boolean; attachments?: any[]; error?: string }>;
       readAttachment: (relPath: string) => Promise<{ success: boolean; data?: string; error?: string }>;
+      // [261130-h4n8qw] 文档零拷贝：拿本地文件真实路径（拿不到返回空串）
+      getFilePath?: (file: File) => string;
       // 后台运行（主进程执行，窗口关掉也继续）
       startRun: (params: { sessionId: string; input: any[] }) => Promise<{ success: boolean; runId?: string; error?: string; code?: string }>;
       switchModel: (params: { sessionId: string; providerId: string; modelId: string; history: Array<{ type: string; text: string }> }) => Promise<{
@@ -201,6 +203,9 @@ const CukoAttachmentAdapter: AttachmentAdapter = {
   // "*/*" 会被拆成 generalType="*"，导致任何文件都匹配失败（表现为选完文件毫无反应）。
   accept: '*',
   async add({ file }) {
+    // [261130-h4n8qw] 真实路径在 add 阶段就取好：send 阶段 assistant-ui 不一定还带着 File
+    const absPath = window.cukoAPI.getFilePath?.(file) || '';
+    const extra = absPath ? { absPath } : {};
     if (file.size > MAX_ATTACHMENT_BYTES) {
       return {
         id: crypto.randomUUID(),
@@ -208,6 +213,7 @@ const CukoAttachmentAdapter: AttachmentAdapter = {
         name: file.name,
         contentType: file.type || 'application/octet-stream',
         file,
+        ...extra,
         status: {
           type: 'incomplete',
           reason: 'error',
@@ -221,6 +227,7 @@ const CukoAttachmentAdapter: AttachmentAdapter = {
       name: file.name,
       contentType: file.type || 'application/octet-stream',
       file,
+      ...extra,
       status: { type: 'requires-action', reason: 'composer-send' },
     };
   },
@@ -229,18 +236,23 @@ const CukoAttachmentAdapter: AttachmentAdapter = {
   },
   async send(attachment) {
     const data = await readFileAsBase64(attachment.file);
+    const mimeType = attachment.contentType || 'application/octet-stream';
+    // [261130-h4n8qw] 文档把真实路径一路带进消息，主进程据此跳过复制
+    const absPath = String((attachment as any).absPath || '');
     return {
       id: attachment.id,
       type: 'file',
       name: attachment.name,
       contentType: attachment.contentType,
+      file: attachment.file,
       status: { type: 'complete' },
       content: [
         {
           type: 'file',
           filename: attachment.name,
-          mimeType: attachment.contentType || 'application/octet-stream',
+          mimeType,
           data,
+          ...(absPath && !mimeType.toLowerCase().startsWith('image/') ? { absPath } : {}),
         } as any,
       ],
     };
@@ -1319,18 +1331,25 @@ function ChatApp() {
 
     const userId = crypto.randomUUID();
     // 附件先落盘（消息展示用）；同一份 base64 也作为 Provider 请求内容
-    const fileParts: Array<{ filename: string; mimeType: string; data: string }> = [];
+    // [261130-h4n8qw] 文档不复制：登记真实路径即可（模型拿到的是句柄文本）；图片仍落盘
+    const fileParts: Array<{ filename: string; mimeType: string; data: string; absPath?: string }> = [];
     const appendAtts = (append as any).attachments;
     if (Array.isArray(appendAtts)) {
       for (const att of appendAtts) {
         if (!att || !Array.isArray(att.content)) continue;
+        // 拿不到真实路径（粘贴的截图、拖拽的虚拟文件）就退回复制，行为与改造前一致
+        const absPath = att.file ? (window.cukoAPI.getFilePath?.(att.file) || '') : '';
         for (const p of att.content) {
           if (!p) continue;
           if (p.type === 'file' && typeof p.data === 'string') {
+            const mimeType = p.mimeType || att.contentType || 'application/octet-stream';
+            // 优先用 send 阶段带下来的路径，其次回退到 att.file 现取
+            const partAbs = String((p as any).absPath || '') || absPath;
             fileParts.push({
               filename: p.filename || att.name || 'attachment',
-              mimeType: p.mimeType || att.contentType || 'application/octet-stream',
+              mimeType,
               data: p.data,
+              ...(partAbs && !mimeType.toLowerCase().startsWith('image/') ? { absPath: partAbs } : {}),
             });
           } else if (p.type === 'image' && typeof p.image === 'string') {
             const m = /^data:([^;]+);base64,(.*)$/.exec(p.image);

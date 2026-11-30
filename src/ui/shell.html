@@ -31038,6 +31038,12 @@ body {
             options: [{ value: "cuko", label: "Cuko API (SSE)" }, { value: "openai", label: "OpenAI Chat Completions" }],
             onChange: (v) => setEditProvider({ ...editProvider, protocol: v })
           }),
+          // [261130-h4n8qw] 两种协议对历史与附件的处理方式不同，选之前先说清楚
+          (0, import_react9.createElement)(
+            "div",
+            { style: { marginTop: "6px", fontSize: "12px", lineHeight: 1.6, color: "var(--ck-text-2)" } },
+            editProvider.protocol === "openai" ? "OpenAI Chat Completions\uFF1A\u6BCF\u8F6E\u91CD\u653E\u5168\u90E8\u5386\u53F2\uFF08\u9760\u524D\u7F00\u7F13\u5B58\u7701 token\uFF09\uFF1B\u56FE\u7247\u6309 image_url \u5185\u8054\u53D1\u9001\uFF0C\u5176\u4ED6\u6587\u4EF6\u4EE5\u8DEF\u5F84\u53E5\u67C4\u4EA4\u7ED9\u6A21\u578B\u8BFB\u53D6\u3002" : "Cuko API (SSE)\uFF1A\u589E\u91CF\u8F93\u5165\uFF0C\u4E0A\u4E0B\u6587\u7531\u670D\u52A1\u7AEF\u4FDD\u5B58\uFF1B\u9644\u4EF6\u968F\u5F53\u524D\u8BF7\u6C42\u5185\u8054\u53D1\u9001\uFF0C\u4E0D\u91CD\u653E\u5386\u53F2\u3002"
+          ),
           // [261123-q4h7tn-cuko-openai] 接口返回与所选协议不一致时在下方提示（只提示，不自动改；判断不一定准）
           protocolGuessMismatch ? (0, import_react9.createElement)(
             "div",

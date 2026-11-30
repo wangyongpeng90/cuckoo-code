@@ -463,6 +463,12 @@ export function CukoSettings() {
           options: [{ value: 'cuko', label: 'Cuko API (SSE)' }, { value: 'openai', label: 'OpenAI Chat Completions' }],
           onChange: (v: string) => setEditProvider({ ...editProvider, protocol: v }),
         }),
+        // [261130-h4n8qw] 两种协议对历史与附件的处理方式不同，选之前先说清楚
+        createElement('div', { style: { marginTop: '6px', fontSize: '12px', lineHeight: 1.6, color: 'var(--ck-text-2)' } },
+          editProvider.protocol === 'openai'
+            ? 'OpenAI Chat Completions：每轮重放全部历史（靠前缀缓存省 token）；图片按 image_url 内联发送，其他文件以路径句柄交给模型读取。'
+            : 'Cuko API (SSE)：增量输入，上下文由服务端保存；附件随当前请求内联发送，不重放历史。'
+        ),
         // [261123-q4h7tn-cuko-openai] 接口返回与所选协议不一致时在下方提示（只提示，不自动改；判断不一定准）
         protocolGuessMismatch
           ? createElement('div', { style: { marginTop: '8px', padding: '8px 10px', borderRadius: '6px', background: 'rgba(255,193,7,.12)', border: '1px solid rgba(255,193,7,.4)', fontSize: '12px', lineHeight: 1.6, color: 'var(--ck-text)' } },
