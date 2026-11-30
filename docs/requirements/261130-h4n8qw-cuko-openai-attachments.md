@@ -143,3 +143,22 @@ interface SentAttachment {
 - 下一轮 prompt_tokens 7483、cached_tokens 7296（97.5%），前缀缓存未被附件破坏。
 - 改造前基线（11:09 两次请求）：prompt 6241 / 6362，图未进请求体（当时进程是 11:07 的旧构建）。
 - 历史遗留：3721/3723 两条旧记录只有清单、没有 image_url，属旧构建产物，不回填。
+
+## 上限按类型拆分（2026-11-30 追加）
+
+原来的 10 MB 是单一闸门，图片和文档一视同仁。两者的成本模型不同：图片要压缩后内联进请求体，文档只发路径句柄——该卡它们的量级差着两个数量级。
+
+| 类型 | 协议 | 上限 | 依据 |
+| --- | --- | --- | --- |
+| 图片 | 两种 | 20 MB | 压缩后发送体积很小，原图只需落盘 |
+| 文档 | OpenAI | 200 MB | 只登记路径，字节既不进请求也不进 userData |
+| 文档 | Cuko | 10 MB | 要 base64 内联发给 Provider，仍是硬约束 |
+
+上限随协议变化，所以适配器改成工厂 createCukoAttachmentAdapter(getProtocol)，在 useExternalStoreRuntime 处用 useMemo 按当前 provider 的 protocol 实例化；send() 对 OpenAI 协议的非图片附件直接跳过读取。
+
+验收：
+
+- 产物 src/ui/cuko/built.html 含新的上限文案（旧写法写死 10MB），产物时间 2026-11-30 17:21:52
+- 真机：39 023 328 B 的 zip 直接进输入框，sent_attachments 记为绝对路径，且在 userData 之外（未复制）
+- 回归：6 个测试文件 106 用例全绿，typecheck 通过
+
