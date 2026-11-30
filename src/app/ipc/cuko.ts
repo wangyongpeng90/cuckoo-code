@@ -15,6 +15,7 @@ import { jsRunner } from '../../tools/index.js';
 import { pickJsResultPhrase } from '../../overlay/js-result-phrases.js';
 import { nowLocalIso } from '../../infra/time.js';
 import { splitPromptByH1 } from '../cuko-run-protocol.js';
+import { readAttachmentBase64 } from '../cuko-attachments.js';
 import { normalizeProtocol, joinApiUrl, parseJsonObjectParam, parseModelList, guessProtocolFromModelList, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
 import type { ProtocolGuess } from '../cuko-openai.js';
 import type { ListedModel } from '../cuko-openai.js';
@@ -669,7 +670,7 @@ export function registerCukoIpc(): void {
   const attachmentsRoot = () => require('node:path').join(require('electron').app.getPath('userData'), 'cuko-attachments');
   const safeSegment = (v: string) => String(v || '').replace(/[^a-zA-Z0-9_-]/g, '');
 
-  ipcMain.handle('cuko:save-attachments', async (_event: any, sessionId: string, messageId: string, files: Array<{ filename: string; mimeType: string; data: string }>) => {
+  ipcMain.handle('cuko:save-attachments', async (_event: any, sessionId: string, messageId: string, files: Array<{ filename: string; mimeType: string; data: string; absPath?: string }>) => {
     const fs = require('node:fs');
     const path = require('node:path');
     const sid = safeSegment(sessionId);
@@ -682,6 +683,13 @@ export function registerCukoIpc(): void {
       fs.mkdirSync(baseDir, { recursive: true });
       const saved: Array<{ filename: string; mimeType: string; path: string }> = [];
       files.forEach((f, i) => {
+        // [261130-h4n8qw] 非图片文档零拷贝：原文件就在那儿，登记绝对路径即可，不复制进 userData
+        const mimeType = f.mimeType || 'application/octet-stream';
+        const absPath = String(f.absPath || '');
+        if (!mimeType.toLowerCase().startsWith('image/') && absPath && fs.existsSync(absPath)) {
+          saved.push({ filename: f.filename || path.basename(absPath), mimeType, path: absPath });
+          return;
+        }
         const ext = (/\.([a-zA-Z0-9]+)$/.exec(f.filename || '') || ['', ''])[1];
         const fileName = String(i) + (ext ? '.' + ext.toLowerCase() : '');
         fs.writeFileSync(path.join(baseDir, fileName), Buffer.from(String(f.data || ''), 'base64'));
@@ -695,21 +703,8 @@ export function registerCukoIpc(): void {
     } catch (err: any) { return { success: false, error: err.message }; }
   });
 
-  ipcMain.handle('cuko:read-attachment', async (_event: any, relPath: string) => {
-    const fs = require('node:fs');
-    const path = require('node:path');
-    try {
-      const root = attachmentsRoot();
-      const abs = path.resolve(root, String(relPath || ''));
-      const rel = path.relative(root, abs);
-      // 防止 ../ 越权读到附件目录之外的文件
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-        return { success: false, error: 'invalid path' };
-      }
-      const buf = fs.readFileSync(abs);
-      return { success: true, data: buf.toString('base64') };
-    } catch (err: any) { return { success: false, error: err.message }; }
-  });
+  // [261130-h4n8qw] 越权校验与读盘收进 cuko-attachments.ts，运行器与界面共用同一份实现
+  ipcMain.handle('cuko:read-attachment', async (_event: any, relPath: string) => readAttachmentBase64(relPath));
 
   // ====== 消息管理 ======
   ipcMain.handle('cuko:get-messages', (_event: any, sessionId: string) => {

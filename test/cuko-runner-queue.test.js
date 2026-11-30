@@ -68,7 +68,8 @@ const DDL = [
   'CREATE TABLE cuko_providers (id TEXT PRIMARY KEY, name TEXT, base_url TEXT, api_key TEXT, protocol TEXT, created_at TEXT, updated_at TEXT, extra_params TEXT, reasoning_field TEXT, disable_reasoning_params TEXT)',
   'CREATE TABLE cuko_models (provider_id TEXT, model_id TEXT, name TEXT, created_at TEXT, updated_at TEXT, api_meta TEXT, user_meta TEXT, source TEXT, listed INTEGER, PRIMARY KEY (provider_id, model_id))',
   'CREATE TABLE cuko_sessions (id TEXT PRIMARY KEY, title TEXT, provider_session_id TEXT, provider_id TEXT, model_id TEXT, project_dir TEXT, system_prompt TEXT, created_at TEXT, updated_at TEXT, archived INTEGER DEFAULT 0, reasoning_effort TEXT)',
-  'CREATE TABLE cuko_messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, think TEXT, usage_json TEXT, created_at TEXT, sent_role TEXT, sent_text TEXT)',
+  // 测试自建表，字段必须与 src/session/db.ts 对齐：少一列，运行时 SELECT 直接报 no such column
+  'CREATE TABLE cuko_messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, think TEXT, usage_json TEXT, created_at TEXT, sent_role TEXT, sent_text TEXT, sent_attachments TEXT)',
 ];
 
 let server;

@@ -220,7 +220,8 @@ function initDatabase(userDataDir: string): DatabaseSync {
     }
   };
   // 发给模型的原文（写入即固定，OpenAI 协议每轮原样重放）
-  ensureColumns('cuko_messages', [['sent_role', 'TEXT'], ['sent_text', 'TEXT']]);
+  // [261130-h4n8qw] sent_attachments：该行固化的附件清单（老库在这里补列，新库建表后同样走这条）
+  ensureColumns('cuko_messages', [['sent_role', 'TEXT'], ['sent_text', 'TEXT'], ['sent_attachments', 'TEXT']]);
   // 会话级思考强度
   ensureColumns('cuko_sessions', [['reasoning_effort', 'TEXT']]);
   // Provider：额外请求参数 / 推理强度字段名 / 关闭思考参数（JSON 文本）

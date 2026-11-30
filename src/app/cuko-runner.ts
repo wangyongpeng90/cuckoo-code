@@ -10,6 +10,7 @@
  *   - 窗口重开后用 getRuns() 拿快照恢复现场，再靠 run-event 继续追增量
  */
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { buildPrompt } from '../session/prompt-builder.js';
 import { nowLocalIso } from '../infra/time.js';
 import { jsRunner } from '../tools/index.js';
@@ -42,7 +43,15 @@ import {
   backfillSentRows,
   parseToolCardParts,
   resolveEffortAfterSwitch,
+  // [261130-h4n8qw-cuko-openai-attachments] 附件进请求体
+  buildChatMessagesWithAttachments,
+  parseStoredAttachmentMeta,
+  attachmentMime,
+  redactImageBase64,
+  isImageRejection,
+  type SentAttachment,
 } from './cuko-openai.js';
+import { prepareSentAttachments, resolveAttachmentFsPath } from './cuko-attachments.js';
 import type { CukoProtocol, ToolRunItem, ModelMeta, ReasoningRequest } from './cuko-openai.js';
 // [261123-q4h7tn-cuko-openai] 密钥在库里是密文，发请求前先解密；永不出主进程
 import { decryptSecret } from './secrets.js';
@@ -244,7 +253,8 @@ function tapRequestRaw(id: string, headers: Record<string, string>, body: string
   if (entry && !entry.rawReleased) {
     entry.method = 'POST';
     entry.requestHeaders = redactHeaders(headers);
-    entry.requestBody = body;
+    // [261130-h4n8qw] 图片 base64 换成摘要，否则一条消息几 MB 进日志表
+    entry.requestBody = redactImageBase64(body);
   }
   return body;
 }
@@ -374,13 +384,15 @@ function insertMessage(msg: {
   /** [261123-q4h7tn-cuko-openai] 发给模型的原文（写入即固定） */
   sentRole?: string | null;
   sentText?: string | null;
+  /** [261130-h4n8qw-cuko-openai-attachments] 固化的附件清单（写入即固定） */
+  sentAttachments?: SentAttachment[] | null;
 }): void {
   const db = getDb();
   if (!db) return;
   try {
     const now = nowLocalIso();
-    db.prepare('INSERT INTO cuko_messages (id, session_id, role, content, think, usage_json, created_at, sent_role, sent_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(msg.id, msg.sessionId, msg.role, msg.content, msg.think || null, msg.usage ? JSON.stringify(msg.usage) : null, now, msg.sentRole || null, msg.sentText || null);
+    db.prepare('INSERT INTO cuko_messages (id, session_id, role, content, think, usage_json, created_at, sent_role, sent_text, sent_attachments) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(msg.id, msg.sessionId, msg.role, msg.content, msg.think || null, msg.usage ? JSON.stringify(msg.usage) : null, now, msg.sentRole || null, msg.sentText || null, msg.sentAttachments && msg.sentAttachments.length ? JSON.stringify(msg.sentAttachments) : null);
     db.prepare('UPDATE cuko_sessions SET updated_at = ? WHERE id = ?').run(now, msg.sessionId);
   } catch (err: any) {
     console.error('[Cuko] 消息落库失败:', err?.message || err);
@@ -1332,6 +1344,29 @@ function buildSystemPromptText(projectDir: string): string {
 
 type PrepareUserTurnResult = { ok: true } | { ok: false; error: string };
 
+/**
+ * [261130-h4n8qw-cuko-openai-attachments] 图片 → data URL。
+ * 读的是固化文件（有压缩就用压缩那份）；读不到返回 null，交给句柄文本兜底。
+ */
+function loadAttachmentDataUrl(att: SentAttachment, absPath: string): string | null {
+  const target = att.normPath ? resolveAttachmentFsPath(att.normPath) : absPath;
+  if (!target) return null;
+  try {
+    const buf = readFileSync(target);
+    const mime = att.normPath ? 'image/jpeg' : attachmentMime(att);
+    return 'data:' + mime + ';base64,' + buf.toString('base64');
+  } catch {
+    return null;
+  }
+}
+
+/** [261130-h4n8qw] 附件清单一次性固化（读字节、算哈希、图片压缩）；之后每轮重放只读它 */
+function resolveUserAttachments(raw: string): { ok: true; attachments: SentAttachment[] } | { ok: false; error: string } {
+  const metas = parseStoredAttachmentMeta(raw);
+  if (metas.length === 0) return { ok: true, attachments: [] };
+  return prepareSentAttachments(metas);
+}
+
 /** OpenAI 协议：用户消息由主进程落库并固定原文；会话还没有任何原文时拼上系统提示词 */
 function prepareOpenAiUserTurn(sessionId: string, projectDir: string, userMessage: StartRunParams['userMessage']): PrepareUserTurnResult {
   if (!userMessage || !userMessage.id) {
@@ -1339,7 +1374,8 @@ function prepareOpenAiUserTurn(sessionId: string, projectDir: string, userMessag
   }
   const raw = String(userMessage.content ?? '');
   const parsed = parseStoredUserContent(raw);
-  if (parsed.attachmentNames.length > 0) return { ok: false, error: '当前模型暂不支持附件，请移除附件后再发送' };
+  const prepared = resolveUserAttachments(raw);
+  if (!prepared.ok) return prepared;
   const db = getDb();
   if (!db) return { ok: false, error: '数据库未就绪' };
   let isFirst = true;
@@ -1357,8 +1393,9 @@ function prepareOpenAiUserTurn(sessionId: string, projectDir: string, userMessag
       sentText = composeFirstUserText(prompt, sentText);
     }
   }
-  if (!sentText.trim()) return { ok: false, error: '消息内容为空' };
-  insertMessage({ id: userMessage.id, sessionId, role: 'user', content: raw, sentRole: 'user', sentText });
+  // [261130-h4n8qw] 纯附件消息允许没有文字：只要附件存在就不算空
+  if (!sentText.trim() && prepared.attachments.length === 0) return { ok: false, error: '消息内容为空' };
+  insertMessage({ id: userMessage.id, sessionId, role: 'user', content: raw, sentRole: 'user', sentText, sentAttachments: prepared.attachments });
   return { ok: true };
 }
 
@@ -1366,6 +1403,8 @@ interface OpenAiRequestOptions {
   extraParams: Record<string, any> | null;
   maxTokens: number | null;
   reasoning: ReasoningRequest | null;
+  /** [261130-h4n8qw] 模型是否声明支持图片输入；undefined 表示接口没说（先按支持发，见档案 5） */
+  imagesAllowed?: boolean;
 }
 
 function parseMetaJson(text: unknown): ModelMeta | null {
@@ -1391,6 +1430,9 @@ function loadOpenAiRequestOptions(run: CukoRun): OpenAiRequestOptions {
     const extra = parseJsonObjectParam(String(provider?.extra_params || ''));
     if (extra.ok) out.extraParams = extra.value;
     const meta = effectiveModelMeta(parseMetaJson(model?.api_meta), parseMetaJson(model?.user_meta));
+    // [261130-h4n8qw] 接口/用户明确声明了输入类型才据此判断；没说就按支持发
+    const modalities = (meta as any)?.inputModalities;
+    if (Array.isArray(modalities)) out.imagesAllowed = modalities.includes('image');
     if (typeof meta.maxTokens === 'number' && meta.maxTokens > 0) out.maxTokens = meta.maxTokens;
     const disable = parseJsonObjectParam(String(provider?.disable_reasoning_params || ''));
     out.reasoning = reasoningRequestOf(meta, session?.reasoning_effort, {
@@ -1517,30 +1559,51 @@ async function streamOpenAiRound(run: CukoRun): Promise<RoundResult> {
   const db = getDb();
   let rows: any[] = [];
   try {
-    rows = db ? (db.prepare('SELECT sent_role, sent_text FROM cuko_messages WHERE session_id = ? ORDER BY rowid ASC').all(run.sessionId) as any[]) : [];
+    rows = db ? (db.prepare('SELECT sent_role, sent_text, sent_attachments FROM cuko_messages WHERE session_id = ? ORDER BY rowid ASC').all(run.sessionId) as any[]) : [];
   } catch (err: any) {
     const error = '读取历史失败：' + (err?.message || String(err));
     return { content: '⚠️ ' + error, think: '', sawDone: false, aborted: false, error };
   }
-  const messages = buildChatMessages(rows);
-  if (messages.length === 0) {
+  const opts = loadOpenAiRequestOptions(run);
+  // [261130-h4n8qw] 附件在这里才变成字节/句柄；没有附件的行仍是字符串，与改造前逐字节一致。
+  // 抽成函数是为了「接口拒图」时能按同一套规则重建一次（把图片换成句柄文本）。
+  const buildPayload = (allowImages: boolean | undefined) => {
+    const msgs = buildChatMessagesWithAttachments(rows, {
+      resolveAbsPath: (rel) => resolveAttachmentFsPath(rel) || rel,
+      loadImageDataUrl: loadAttachmentDataUrl,
+      imagesAllowed: allowImages,
+    });
+    const b = buildChatCompletionsBody({ model: run.modelId, messages: msgs, extraParams: opts.extraParams, maxTokens: opts.maxTokens, reasoning: opts.reasoning });
+    // 日志只留文本与图片张数，base64 不进日志表
+    const input = msgs.map((m) => ({
+      type: m.role,
+      text: typeof m.content === 'string' ? m.content : m.content.map((p) => (p.type === 'text' ? p.text : '')).filter((s) => s !== '').join('\n\n'),
+      ...(typeof m.content === 'string' ? {} : { images: m.content.filter((p) => p.type === 'image_url').length }),
+    }));
+    return { messages: msgs, body: b, bodyText: JSON.stringify(b), logInput: input, hasImages: input.some((x: any) => x.images > 0) };
+  };
+  let payload = buildPayload(opts.imagesAllowed);
+  if (payload.messages.length === 0) {
     const error = '没有可发送的内容';
     return { content: '⚠️ ' + error, think: '', sawDone: false, aborted: false, error };
   }
-  const opts = loadOpenAiRequestOptions(run);
-  const body = buildChatCompletionsBody({ model: run.modelId, messages, extraParams: opts.extraParams, maxTokens: opts.maxTokens, reasoning: opts.reasoning });
-  const bodyText = JSON.stringify(body);
   const url = joinApiUrl(run.baseUrl, '/v1/chat/completions');
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' };
   if (run.apiKey) headers.Authorization = 'Bearer ' + run.apiKey;
-  const logInput = messages.map((m) => ({ type: m.role, text: m.content }));
-  const requestParams = requestParamsOf(body, 'messages');
+  let requestParams = requestParamsOf(payload.body, 'messages');
 
   for (let attempt = 0; ; attempt++) {
     run.content = '';
     run.think = '';
     run.usage = undefined;
-    const a = await openAiAttempt(run, url, headers, bodyText, logInput, attempt, requestParams);
+    const a = await openAiAttempt(run, url, headers, payload.bodyText, payload.logInput, attempt, requestParams);
+    // [261130-h4n8qw] 接口明确拒图（400 且报错提到 image/unsupported）：换成句柄文本重发一次，之后不再试
+    if (a.httpStatus === 400 && payload.hasImages && isImageRejection(a.errorText || '')) {
+      payload = buildPayload(false);
+      requestParams = requestParamsOf(payload.body, 'messages');
+      emit({ type: 'round-retry', sessionId: run.sessionId, assistantId: run.assistantId, attempt: attempt + 1, maxRetries: MAX_RETRIES, error: '该模型不接受图片，改用文件路径重试' });
+      continue;
+    }
     const kind = classifyFailure({ aborted: a.aborted, httpStatus: a.httpStatus, networkError: a.networkError, streamError: a.streamError, sawDone: a.sawDone });
     if (kind === 'none') {
       return { content: a.content, think: a.think, usage: a.usage, sawDone: true, aborted: false, sentText: assistantSentText(a.content) };
@@ -1603,6 +1666,16 @@ function switchToOpenAiModel(db: any, session: any, providerId: string, modelId:
   const filled = backfillSentRows(prepared, systemPrompt);
   const filledIds = new Set(filled.map((f) => f.id));
 
+  // [261130-h4n8qw] 带附件的旧用户行：补原文时一并把附件清单固化（切回 OpenAI 不用重算）
+  const manifests = new Map<string, string>();
+  for (const row of rows) {
+    if (row.role !== 'user') continue;
+    const metas = parseStoredAttachmentMeta(String(row.content ?? ''));
+    if (metas.length === 0) continue;
+    const built = prepareSentAttachments(metas);
+    if (built.ok && built.attachments.length > 0) manifests.set(String(row.id), JSON.stringify(built.attachments));
+  }
+
   // 思考强度：新模型有同名档位就沿用，否则用新模型的默认档位
   let effort: string | undefined;
   try {
@@ -1617,6 +1690,8 @@ function switchToOpenAiModel(db: any, session: any, providerId: string, modelId:
     db.exec('BEGIN');
     const upd = db.prepare('UPDATE cuko_messages SET sent_role = ?, sent_text = ? WHERE id = ? AND sent_role IS NULL');
     for (const f of filled) upd.run(f.sentRole, f.sentText, f.id);
+    const updAtt = db.prepare('UPDATE cuko_messages SET sent_attachments = ? WHERE id = ? AND sent_attachments IS NULL');
+    for (const [attId, attJson] of manifests) updAtt.run(attJson, attId);
     for (const id of pending) {
       if (!filledIds.has(id)) upd.run('none', null, id);
     }
