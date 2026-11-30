@@ -178,8 +178,13 @@ declare global {
   }
 }
 
-/** 附件大小上限（原始字节） */
-const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+/** 图片上限：压缩后发送体积很小，但原图要落盘 */
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/** 文档上限（OpenAI 协议）：只登记路径，不读字节 */
+const MAX_DOC_BYTES = 200 * 1024 * 1024;
+/** 文档上限（Cuko 协议）：要内联发给 Provider */
+const MAX_DOC_INLINE_BYTES = 10 * 1024 * 1024;
+const formatLimit = (bytes: number): string => (bytes >= 1024 * 1024 ? Math.round(bytes / (1024 * 1024)) + ' MB' : Math.round(bytes / 1024) + ' KB');
 
 const readFileAsBase64 = (file: File): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -198,7 +203,7 @@ const readFileAsBase64 = (file: File): Promise<string> =>
  * Cuko 附件适配器：本地文件直接读成 base64，随 input 一起发给 Stateful Provider。
  * 协议：{ type: "file", filename, mimeType, data }（见需求档案 261109-8ms69z）
  */
-const CukoAttachmentAdapter: AttachmentAdapter = {
+const createCukoAttachmentAdapter = (getProtocol: () => 'cuko' | 'openai'): AttachmentAdapter => ({
   // 注意：必须是 "*" 而不是 "*/*"。assistant-ui 的 fileMatchesAccept 只对 "*" 特判放行，
   // "*/*" 会被拆成 generalType="*"，导致任何文件都匹配失败（表现为选完文件毫无反应）。
   accept: '*',
@@ -206,7 +211,9 @@ const CukoAttachmentAdapter: AttachmentAdapter = {
     // [261130-h4n8qw] 真实路径在 add 阶段就取好：send 阶段 assistant-ui 不一定还带着 File
     const absPath = window.cukoAPI.getFilePath?.(file) || '';
     const extra = absPath ? { absPath } : {};
-    if (file.size > MAX_ATTACHMENT_BYTES) {
+    const isImage = (file.type || '').toLowerCase().startsWith('image/');
+    const limit = isImage ? MAX_IMAGE_BYTES : getProtocol() === 'cuko' ? MAX_DOC_INLINE_BYTES : MAX_DOC_BYTES;
+    if (file.size > limit) {
       return {
         id: crypto.randomUUID(),
         type: 'file',
@@ -217,7 +224,7 @@ const CukoAttachmentAdapter: AttachmentAdapter = {
         status: {
           type: 'incomplete',
           reason: 'error',
-          message: '文件超过 10MB 上限',
+          message: '文件超过 ' + formatLimit(limit) + ' 上限',
         },
       };
     }
@@ -235,10 +242,12 @@ const CukoAttachmentAdapter: AttachmentAdapter = {
     // 本地文件，无需清理远端资源
   },
   async send(attachment) {
-    const data = await readFileAsBase64(attachment.file);
     const mimeType = attachment.contentType || 'application/octet-stream';
+    const isImage = mimeType.toLowerCase().startsWith('image/');
     // [261130-h4n8qw] 文档把真实路径一路带进消息，主进程据此跳过复制
     const absPath = String((attachment as any).absPath || '');
+    // OpenAI 协议下的文档只登记路径：字节没人用，跳过读取
+    const data = !isImage && absPath && getProtocol() === 'openai' ? '' : await readFileAsBase64(attachment.file);
     return {
       id: attachment.id,
       type: 'file',
@@ -257,7 +266,7 @@ const CukoAttachmentAdapter: AttachmentAdapter = {
       ],
     };
   },
-};
+});
 
 function extractText(content: AppendMessage['content']): string {
   const parts = Array.isArray(content) ? content : [];
@@ -1723,13 +1732,17 @@ function ChatApp() {
     onUnarchive: async (id) => { await (window.cukoAPI as any).unarchiveSession(id); await refreshThreads(); },
   };
 
+  const attachmentAdapter = useMemo(
+    () => createCukoAttachmentAdapter(() => (providers.find((p) => p.id === config.providerId)?.protocol === 'openai' ? 'openai' : 'cuko')),
+    [providers, config.providerId],
+  );
   const runtime = useExternalStoreRuntime({
     messages,
     isRunning,
     onNew,
     onCancel,
     queue: queueAdapter,
-    adapters: { threadList: threadListAdapter, attachments: CukoAttachmentAdapter },
+    adapters: { threadList: threadListAdapter, attachments: attachmentAdapter },
     convertMessage: (m: Msg) => {
       let content = Array.isArray(m.content) ? [...m.content] : [{ type: 'text', text: (m.content || '') as string }];
       if (m.think) content = [{ type: 'reasoning', text: m.think } as any, ...content];
