@@ -7,7 +7,7 @@
  */
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   attachmentMime,
@@ -160,68 +160,6 @@ export function prepareSentAttachments(metas: StoredAttachmentMeta[]): PreparedA
     out.push(att);
   }
   return { ok: true, attachments: out };
-}
-
-/**
- * [261130-sweep-cuko-attachments] 清理孤儿附件。
- *
- * - 会话已不存在的目录：整个删掉
- * - 存活会话里没被任何消息引用的文件：删掉（发送失败留下的残渣）
- *
- * 只看根目录内的相对路径——零拷贝文档登记的是绝对路径，在根目录之外，天然不会被碰到。
- * 任何一步失败都吞掉：清理是维护动作，不能影响启动或删会话。
- */
-export function sweepAttachments(
-  root: string,
-  liveSessionIds: Iterable<string>,
-  referencedRelPaths: Iterable<string>,
-): { removedDirs: number; removedFiles: number; freedBytes: number } {
-  const live = new Set(liveSessionIds);
-  const refs = new Set<string>();
-  for (const p of referencedRelPaths) refs.add(String(p).replace(/\\/g, '/'));
-  const stats = { removedDirs: 0, removedFiles: 0, freedBytes: 0 };
-  let entries: any[];
-  try {
-    entries = readdirSync(root, { withFileTypes: true }) as any[];
-  } catch {
-    return stats;
-  }
-  for (const e of entries) {
-    if (!e.isDirectory()) continue;
-    const dir = join(root, e.name);
-    if (!live.has(e.name)) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        stats.removedDirs += 1;
-      } catch { /* 占用中就先留着，下次再删 */ }
-      continue;
-    }
-    const walk = (p: string): void => {
-      let items: any[];
-      try {
-        items = readdirSync(p, { withFileTypes: true }) as any[];
-      } catch {
-        return;
-      }
-      for (const m of items) {
-        const q = join(p, m.name);
-        if (m.isDirectory()) {
-          walk(q);
-          continue;
-        }
-        const rel = relative(root, q).replace(/\\/g, '/');
-        if (refs.has(rel)) continue;
-        try {
-          const size = statSync(q).size;
-          rmSync(q, { force: true });
-          stats.removedFiles += 1;
-          stats.freedBytes += size;
-        } catch { /* 同上 */ }
-      }
-    };
-    walk(dir);
-  }
-  return stats;
 }
 
 /** [261130-sweep-cuko-attachments] 删会话时同步删目录；id 只允许字母数字下划线连字符，挡住路径穿越 */
