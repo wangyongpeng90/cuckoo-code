@@ -256,7 +256,10 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
         ref={viewportRef}
         turnAnchor={virtualize ? "bottom" : "top"}
         data-slot="aui_thread-viewport"
-        className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-smooth"
+        className={cn(
+          "relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll",
+          !virtualize && "scroll-smooth",
+        )}
       >
         <div
           className={cn(

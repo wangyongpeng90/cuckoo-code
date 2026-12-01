@@ -17,6 +17,7 @@ import {
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
 import { type FC, memo, useMemo, useRef } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -109,10 +110,10 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
   return (
     <MarkdownTextPrimitive
       remarkPlugins={[remarkGfm]}
+      rehypePlugins={[rehypeRaw]}
       className="aui-md"
       components={markdownComponents}
       componentsByLanguage={mergedComponentsByLanguage}
-      defer
     />
   );
 };

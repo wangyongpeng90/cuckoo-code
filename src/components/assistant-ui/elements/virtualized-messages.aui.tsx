@@ -6,11 +6,15 @@
  * docs/requirements/261109-8ms69z-cuko-api.md
  *
  * assistant-ui 0.15.34 没有内置 VirtualizedThread，但提供了
- * `ThreadPrimitive.Unstable_MessageById` + `unstable_useThreadMessageIds`，
+ * ThreadPrimitive.Unstable_MessageById + unstable_useThreadMessageIds，
  * 就是给外部虚拟列表用的。这里接 @tanstack/react-virtual：
  * 只渲染视口附近的消息，消息高度靠 measureElement 动态测量。
+ *
+ * [261201-scroll-perf] 每一行单独 memo：virtualizer 每滚一帧都会重渲染整个列表，
+ * 不 memo 的话可见的十几条消息（含 markdown 解析）每帧都要重算一遍，滚动就会一卡一卡的。
  */
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -38,11 +42,47 @@ export interface VirtualizedThreadMessagesProps {
   overscan?: number;
 }
 
+interface VirtualRowProps {
+  index: number;
+  messageId: string;
+  start: number;
+  components: MessageListComponents;
+  measureElement: (el: Element | null) => void;
+}
+
+const VirtualRow = memo(function VirtualRow({
+  index,
+  messageId,
+  start,
+  components,
+  measureElement,
+}: VirtualRowProps) {
+  return (
+    <div
+      data-index={index}
+      ref={measureElement}
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: "100%",
+        transform: "translateY(" + start + "px)",
+      }}
+      className="pb-6"
+    >
+      <ThreadPrimitive.Unstable_MessageById
+        messageId={messageId}
+        components={components}
+      />
+    </div>
+  );
+});
+
 export const VirtualizedThreadMessages: FC<VirtualizedThreadMessagesProps> = ({
   scrollRef,
   components,
   estimateSize = 220,
-  overscan = 6,
+  overscan = 8,
 }) => {
   const messageIds = unstable_useThreadMessageIds();
   const messageCount = messageIds.length;
@@ -90,6 +130,7 @@ export const VirtualizedThreadMessages: FC<VirtualizedThreadMessagesProps> = ({
     estimateSize: () => estimateSize,
     overscan,
     getItemKey: (index) => messageIds[index] ?? index,
+    useAnimationFrameWithResizeObserver: true,
   });
 
   return (
@@ -102,24 +143,14 @@ export const VirtualizedThreadMessages: FC<VirtualizedThreadMessagesProps> = ({
       }}
     >
       {virtualizer.getVirtualItems().map((item) => (
-        <div
+        <VirtualRow
           key={item.key}
-          data-index={item.index}
-          ref={virtualizer.measureElement}
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: "100%",
-            transform: `translateY(${item.start}px)`,
-          }}
-          className="pb-6"
-        >
-          <ThreadPrimitive.Unstable_MessageById
-            messageId={messageIds[item.index]}
-            components={components}
-          />
-        </div>
+          index={item.index}
+          messageId={messageIds[item.index]}
+          start={item.start}
+          components={components}
+          measureElement={virtualizer.measureElement}
+        />
       ))}
     </div>
   );
