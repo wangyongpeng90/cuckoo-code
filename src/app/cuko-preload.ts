@@ -22,6 +22,13 @@ contextBridge.exposeInMainWorld('cukoAPI', {
   getEncryptionStatus: () => ipcRenderer.invoke('cuko:get-encryption-status'),
   // [261123-q4h7tn-cuko-openai] 把已有的明文密钥迁移成密文（幂等）
   migrateSecrets: () => ipcRenderer.invoke('cuko:migrate-secrets'),
+  // [261201-m7x2qd] cuko 命令行配好 Provider 后，主进程要求打开设置页
+  onOpenSettings: (cb: () => void) => {
+    ipcRenderer.on('cuko-open-settings', () => cb());
+  },
+  // [261201-m7x2qd] cuko 命令行的 PATH 注册状态与开关
+  cliPathStatus: () => ipcRenderer.invoke('cuko:cli-path-status'),
+  cliPathSet: (enabled: boolean) => ipcRenderer.invoke('cuko:cli-path-set', enabled),
   getActive: () => ipcRenderer.invoke('cuko:get-active'),
   setActive: (providerId: string, modelId: string) => ipcRenderer.invoke('cuko:set-active', providerId, modelId),
   

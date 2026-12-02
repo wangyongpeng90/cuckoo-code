@@ -1105,6 +1105,13 @@ function ChatApp() {
     }
   };
 
+  // [261201-m7x2qd] cuko 命令行配好 Provider 后，主进程要求打开设置页
+  useEffect(() => {
+    const anyApi: any = window.cukoAPI;
+    if (!anyApi || typeof anyApi.onOpenSettings !== 'function') return;
+    anyApi.onOpenSettings(() => setSettingsOpen(true));
+  }, []);
+
   // 设置面板关闭时重新加载 Provider 列表
   useEffect(() => {
     if (!settingsOpen && window.cukoAPI) {

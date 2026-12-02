@@ -21,6 +21,10 @@ const shellAPI = {
   onShowInitPrompt: (cb: (data?: any) => void) => {
     ipcRenderer.on('shell-show-init-prompt', (_e: any, data?: any) => cb(data));
   },
+  // [261201-m7x2qd] cuko 命令行配好 Provider 后，主进程要求打开设置页
+  onOpenSettings: (cb: (data?: any) => void) => {
+    ipcRenderer.on('shell-open-settings', (_e: any, data?: any) => cb(data));
+  },
   navigate: (url: string) => ipcRenderer.invoke('shell-navigate', { url }),
   back: () => ipcRenderer.invoke('shell-back'),
   forward: () => ipcRenderer.invoke('shell-forward'),
@@ -243,6 +247,9 @@ const shellAPI = {
   // [261105-uw877b] 系统提示词模板（按平台）
   getPromptTemplate: (providerId: string) => ipcRenderer.invoke('get-prompt-template', { providerId }),
   getUsageStats: (params: any) => ipcRenderer.invoke('get-usage-stats', params),
+  // [261201-m7x2qd] cuko 命令行的 PATH 注册状态与开关（与 cukoAPI 同通道）
+  cliPathStatus: () => ipcRenderer.invoke('cuko:cli-path-status'),
+  cliPathSet: (enabled: boolean) => ipcRenderer.invoke('cuko:cli-path-set', enabled),
   saveSettings: (data: any) => ipcRenderer.invoke('save-settings', { data }),
   resetSettings: () => ipcRenderer.invoke('reset-settings'),
   // ========== 日志（仅打包版生效）==========

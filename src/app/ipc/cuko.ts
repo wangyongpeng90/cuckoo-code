@@ -9,6 +9,7 @@
  * 采用 Provider / Model 分离结构（类似 DSH 的工业级设计）。
  */
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { searchPlugins, createElectronHttpGet } from '../../plugins/index.js';
 import { buildPrompt } from '../../session/prompt-builder.js';
 import { jsRunner } from '../../tools/index.js';
@@ -16,10 +17,12 @@ import { pickJsResultPhrase } from '../../overlay/js-result-phrases.js';
 import { nowLocalIso } from '../../infra/time.js';
 import { splitPromptByH1 } from '../cuko-run-protocol.js';
 import { attachmentsRoot, readAttachmentBase64, removeSessionAttachments } from '../cuko-attachments.js';
-import { normalizeProtocol, joinApiUrl, parseJsonObjectParam, parseModelList, guessProtocolFromModelList, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
+import { normalizeProtocol, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
+import { saveProvider, refreshProviderModels, requestModelList, parseMetaText, cleanMeta, displayName } from '../cuko-provider-store.js';
+import { ensureCukoOnPath, removeCukoFromPath, cliPathRegistered } from '../cli-path.js';
 import type { ProtocolGuess } from '../cuko-openai.js';
 import type { ListedModel } from '../cuko-openai.js';
-import { getEncryptionStatus, encryptSecret, decryptSecret, isEncryptedSecret, readProviderSecret, maskSecret, migratePlaintextSecrets } from '../secrets.js';
+import { getEncryptionStatus, decryptSecret, isEncryptedSecret, readProviderSecret, maskSecret, migratePlaintextSecrets } from '../secrets.js';
 import {
   startCukoRun,
   cancelCukoRun,
@@ -38,38 +41,23 @@ import { cukoQueue } from '../cuko-queue.js';
 import { resolveDefaultWorkspace } from '../cuko-default-workspace.js';
 import { kickCukoQueue, runQueueItemNow } from '../cuko-runner.js';
 const require = createRequire(import.meta.url);
-const { ipcMain } = require('electron');
+const { ipcMain, app } = require('electron');
 
 function getDb() {
   return (global as any).__globalDb;
 }
 
+/** 打包版在 resources/cli，开发版在仓库的 resources/cli */
+function cliInstallDir(): string {
+  return app.isPackaged
+    ? path.join(String(process.resourcesPath), 'cli')
+    : path.join(String(process.cwd()), 'resources', 'cli');
+}
+
 
 // ================= [261123-q4h7tn-cuko-openai] Provider / 模型目录辅助 =================
 
-function parseMetaText(text: unknown): any {
-  if (typeof text !== 'string' || !text.trim()) return null;
-  try {
-    const v = JSON.parse(text);
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
-
-/** 只保留有值的字段；空对象返回 null */
-function cleanMeta(v: any): any {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const out: Record<string, any> = {};
-  for (const k of Object.keys(v)) {
-    if (v[k] !== undefined && v[k] !== null && v[k] !== '') out[k] = v[k];
-  }
-  return Object.keys(out).length ? out : null;
-}
-
-function displayName(m: any, apiMeta: any, userMeta: any): string {
-  return String((userMeta && userMeta.name) || (apiMeta && apiMeta.name) || m.name || m.id || '');
-}
+// [261201-m7x2qd] parseMetaText / cleanMeta / displayName 已移到 cuko-provider-store.ts
 
 /** cuko_models 行 → 界面用的模型（id / name 保持旧字段，模型选择器不受影响） */
 function modelRowToUi(m: any): any {
@@ -84,50 +72,6 @@ function modelRowToUi(m: any): any {
     listed: m.listed !== 0,
     meta: effectiveModelMeta(apiMeta, userMeta),
   };
-}
-
-/**
- * 请求 GET {baseUrl}/v1/models（地址末尾已有 /v1 时不重复），解析标准字段 + 扩展字段。
- * 顺带推断协议（只用于界面提示，猜错不影响任何配置）。
- */
-async function requestModelList(baseUrl: string, apiKey: string | null): Promise<{ listed: ListedModel[]; protocolGuess: ProtocolGuess }> {
-  const httpGet = createElectronHttpGet();
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
-  const res = await httpGet({ url: joinApiUrl(baseUrl, '/v1/models'), headers });
-  if (res.status !== 200) throw new Error('HTTP ' + res.status);
-  const text = res.body ? res.body.toString('utf-8') : '';
-  let json: any;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    throw new Error('返回的不是 JSON');
-  }
-  return { listed: parseModelList(json), protocolGuess: guessProtocolFromModelList(json) };
-}
-
-/** 刷新：只更新接口信息；接口没返回的标 listed=0，不删除，不碰用户修改 */
-function mergeListedModels(db: any, providerId: string, listed: ListedModel[]): void {
-  const now = nowLocalIso();
-  db.exec('BEGIN');
-  try {
-    const upsert = db.prepare('INSERT INTO cuko_models (provider_id, model_id, name, api_meta, source, listed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT(provider_id, model_id) DO UPDATE SET api_meta = excluded.api_meta, listed = 1, updated_at = excluded.updated_at');
-    const ids = new Set<string>();
-    for (const m of listed) {
-      ids.add(m.id);
-      const apiMeta = cleanMeta(listedToApiMeta(m));
-      upsert.run(providerId, m.id, m.name || m.id, apiMeta ? JSON.stringify(apiMeta) : null, 'api', now, now);
-    }
-    const rows = db.prepare('SELECT model_id FROM cuko_models WHERE provider_id = ?').all(providerId) as any[];
-    const mark = db.prepare('UPDATE cuko_models SET listed = 0, updated_at = ? WHERE provider_id = ? AND model_id = ?');
-    for (const r of rows) {
-      if (!ids.has(r.model_id)) mark.run(now, providerId, r.model_id);
-    }
-    db.exec('COMMIT');
-  } catch (err) {
-    try { db.exec('ROLLBACK'); } catch { /* ignore */ }
-    throw err;
-  }
 }
 
 /** 表单里「获取可用模型」：已有模型保留用户修改、更新接口信息；新模型追加；接口没返回的标 listed=false（不写库） */
@@ -227,110 +171,20 @@ export function registerCukoIpc(): void {
     } catch { return []; }
   });
 
-  ipcMain.handle('cuko:save-provider', async (_event: any, provider: any) => {
-    const db = getDb();
-    if (!db) return { success: false, error: 'Database unavailable' };
-    if (!provider || !provider.id) return { success: false, error: '缺少 Provider ID' };
-    const protocol = normalizeProtocol(provider.protocol);
-    const extraText = String(provider.extraParams || '').trim();
-    const disableText = String(provider.disableReasoningParams || '').trim();
-    const fieldText = String(provider.reasoningField || '').trim();
-    const extra = parseJsonObjectParam(extraText);
-    if (!extra.ok) return { success: false, error: '额外请求参数：' + extra.error };
-    const disable = parseJsonObjectParam(disableText);
-    if (!disable.ok) return { success: false, error: '关闭思考参数：' + disable.error };
-    const models: any[] | null = Array.isArray(provider.models)
-      ? provider.models.filter((m: any) => m && typeof m.id === 'string' && m.id.trim())
-      : null;
-    if (models) {
-      const ids = new Set<string>();
-      for (const m of models) {
-        const id = m.id.trim();
-        if (ids.has(id)) return { success: false, error: '模型 ID 重复：' + id };
-        ids.add(id);
-      }
-    }
-    const now = nowLocalIso();
-    // [261123-q4h7tn-cuko-openai] 密钥语义：
-    //   apiKey 字段缺省 / null → 不修改（界面不再回显明文，编辑时不填就保持原密钥）
-    //   apiKey 为空串          → 清除密钥
-    //   其它                   → 加密后入库
-    const rawKey = provider.apiKey;
-    let storedKey: string | null | undefined; // undefined = 不改
-    if (rawKey === undefined || rawKey === null) {
-      storedKey = undefined;
-    } else if (String(rawKey).trim() === '') {
-      storedKey = null;
-    } else {
-      try {
-        storedKey = await encryptSecret(String(rawKey));
-      } catch (err: any) {
-        // 加密不可用（如 Linux 无密钥环）：拒绝保存，绝不静默存明文
-        return { success: false, error: '无法加密保存 API 密钥：' + String((err && err.message) || err) };
-      }
-    }
-    try {
-      db.exec('BEGIN');
-      const existing = db.prepare('SELECT id FROM cuko_providers WHERE id = ?').get(provider.id);
-      if (existing) {
-        if (storedKey === undefined) {
-          db.prepare('UPDATE cuko_providers SET name = ?, base_url = ?, protocol = ?, extra_params = ?, reasoning_field = ?, disable_reasoning_params = ?, updated_at = ? WHERE id = ?')
-            .run(provider.name, provider.baseUrl, protocol, extraText || null, fieldText || null, disableText || null, now, provider.id);
-        } else {
-          db.prepare('UPDATE cuko_providers SET name = ?, base_url = ?, api_key = ?, protocol = ?, extra_params = ?, reasoning_field = ?, disable_reasoning_params = ?, updated_at = ? WHERE id = ?')
-            .run(provider.name, provider.baseUrl, storedKey, protocol, extraText || null, fieldText || null, disableText || null, now, provider.id);
-        }
-      } else {
-        db.prepare('INSERT INTO cuko_providers (id, name, base_url, api_key, protocol, extra_params, reasoning_field, disable_reasoning_params, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(provider.id, provider.name, provider.baseUrl, storedKey === undefined ? null : storedKey, protocol, extraText || null, fieldText || null, disableText || null, now, now);
-      }
-      if (models) {
-        const keep = new Set<string>();
-        const upsert = db.prepare('INSERT INTO cuko_models (provider_id, model_id, name, api_meta, user_meta, source, listed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider_id, model_id) DO UPDATE SET name = excluded.name, api_meta = excluded.api_meta, user_meta = excluded.user_meta, source = excluded.source, listed = excluded.listed, updated_at = excluded.updated_at');
-        for (const m of models) {
-          const id = m.id.trim();
-          keep.add(id);
-          const apiMeta = cleanMeta(m.apiMeta);
-          const userMeta = cleanMeta(m.userMeta);
-          upsert.run(provider.id, id, displayName({ name: m.name, id }, apiMeta, userMeta), apiMeta ? JSON.stringify(apiMeta) : null, userMeta ? JSON.stringify(userMeta) : null, m.source === 'manual' ? 'manual' : 'api', m.listed === false ? 0 : 1, now, now);
-        }
-        // 表单里删掉的模型，库里也删掉
-        const rows = db.prepare('SELECT model_id FROM cuko_models WHERE provider_id = ?').all(provider.id) as any[];
-        const del = db.prepare('DELETE FROM cuko_models WHERE provider_id = ? AND model_id = ?');
-        for (const r of rows) {
-          if (!keep.has(r.model_id)) del.run(provider.id, r.model_id);
-        }
-      }
-      db.exec('COMMIT');
-      return { success: true, ignoredKeys: [...extra.ignoredKeys, ...disable.ignoredKeys] };
-    } catch (err: any) {
-      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
-      console.error('[cuko:save-provider]', err);
-      return { success: false, error: err.message };
-    }
-  });
+  // [261201-m7x2qd] 写库逻辑在 cuko-provider-store.ts，设置页与 cuko 命令行共用
+  ipcMain.handle('cuko:save-provider', async (_event: any, provider: any) => saveProvider(getDb(), provider));
 
   // 侧边栏「刷新模型」：逐个 Provider 请求模型列表，只更新接口信息
   ipcMain.handle('cuko:refresh-models', async () => {
     const db = getDb();
     if (!db) return { success: false, error: 'Database unavailable' };
     try {
-      const providers = db.prepare('SELECT * FROM cuko_providers').all() as any[];
+      const providers = db.prepare('SELECT id, name FROM cuko_providers').all() as any[];
       const errors: string[] = [];
       await Promise.all(providers.map(async (p: any) => {
         try {
-          // [261123-q4h7tn-cuko-openai] 密钥在库里是密文，用前先解密
-          let key: string | null = null;
-          if (p.api_key) {
-            try {
-              key = (await decryptSecret(p.api_key)) || null;
-            } catch (err: any) {
-              errors.push(p.name + ': 无法解密密钥（' + String((err && err.message) || err) + '）');
-              return;
-            }
-          }
-          const fetched = await requestModelList(p.base_url, key);
-          mergeListedModels(db, p.id, fetched.listed);
+          const r = await refreshProviderModels(db, p.id);
+          if (r.error) errors.push(p.name + ': ' + r.error);
         } catch (err: any) {
           errors.push(p.name + ': ' + (err?.message || String(err)));
         }
@@ -394,6 +248,26 @@ export function registerCukoIpc(): void {
       db.prepare('DELETE FROM cuko_providers WHERE id = ?').run(id);
       return { success: true };
     } catch (err: any) { return { success: false, error: err.message }; }
+  });
+
+  // [261201-m7x2qd] cuko 命令行的 PATH 注册状态与开关
+  ipcMain.handle('cuko:cli-path-status', () => {
+    try {
+      const dir = cliInstallDir();
+      return { success: true, dir, registered: cliPathRegistered({ cliDir: dir }) };
+    } catch (err: any) {
+      return { success: false, error: (err && err.message) || String(err) };
+    }
+  });
+
+  ipcMain.handle('cuko:cli-path-set', (_event: any, enabled: boolean) => {
+    try {
+      const dir = cliInstallDir();
+      const r = enabled ? ensureCukoOnPath({ cliDir: dir }) : removeCukoFromPath({ cliDir: dir });
+      return { success: r.ok, action: r.action, error: r.reason, dir };
+    } catch (err: any) {
+      return { success: false, error: (err && err.message) || String(err) };
+    }
   });
 
   // ====== 当前激活状态 ======

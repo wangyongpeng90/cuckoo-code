@@ -117035,10 +117035,10 @@ body {
       return this.props.children;
     }
   };
-  function ToggleRow({ label, desc, checked, onChange }) {
+  function ToggleRow({ label, desc, checked, onChange, clickable = true }) {
     return (0, import_react10.createElement)(
       "div",
-      { className: "ck-switch-card", onClick: () => onChange(!checked) },
+      { className: "ck-switch-card", onClick: clickable ? () => onChange(!checked) : void 0 },
       (0, import_react10.createElement)(
         "div",
         { className: "ck-switch-text" },
@@ -117232,12 +117232,12 @@ body {
       (0, import_react10.createElement)("div", { ref: chartRef, style: { flex: 1, minHeight: 0 } })
     );
   }
-  function SettingsModal({ onClose }) {
+  function SettingsModal({ onClose, initialTab }) {
     useHideAiView();
     const [data, setData] = (0, import_react10.useState)(null);
     const [themes, setThemes] = (0, import_react10.useState)(THEME_BUILTINS);
     const [theme2, setTheme] = (0, import_react10.useState)("system");
-    const [active, setActive] = (0, import_react10.useState)(window.cukoAPI ? "cuko-api" : "appearance");
+    const [active, setActive] = (0, import_react10.useState)(initialTab || (window.cukoAPI ? "cuko-api" : "appearance"));
     const pluginSections = useSlot(SETTINGS_SLOT);
     const saveTimer = (0, import_react10.useRef)(null);
     const dirtyRef = (0, import_react10.useRef)(false);
@@ -117806,6 +117806,8 @@ body {
     const NAV = [
       ["cuko-api", "Cuko API"],
       // 针对 Cuko 独立窗口的模型配置
+      ["cli", "\u547D\u4EE4\u884C\u5DE5\u5177"],
+      // [261201-m7x2qd] cuko 命令的 PATH 开关
       ["cuko-prompt", "\u7CFB\u7EDF\u63D0\u793A\u8BCD"],
       // Cuko 专属：只改 cuko.md 对应模板，不选 provider
       ["appearance", "\u5916\u89C2"],
@@ -117841,6 +117843,7 @@ body {
     let content = null;
     if (loading && active !== "cuko-api") content = (0, import_react10.createElement)("div", { className: "ck-list-empty" }, "\u52A0\u8F7D\u4E2D\u2026");
     else if (active === "cuko-api") content = (0, import_react10.createElement)(CukoSettings);
+    else if (active === "cli") content = (0, import_react10.createElement)(CukoCliSettings);
     else if (active === "cuko-prompt") content = (0, import_react10.createElement)(CukoPromptSettings);
     else if (active === "appearance") content = appearance;
     else if (active === "system-prompt") content = systemPrompt;
@@ -117925,6 +117928,76 @@ body {
         // 顶栏下方显示"已保存"提示（自动保存状态）
         savedTip ? (0, import_react10.createElement)("div", { className: "ck-settings-saved ck-settings-saved-top" }, savedTip) : null
       )
+    );
+  }
+  function CukoCliSettings() {
+    const [registered, setRegistered] = (0, import_react10.useState)(false);
+    const [busy, setBusy] = (0, import_react10.useState)(false);
+    const [tip, setTip] = (0, import_react10.useState)("");
+    const [dir3, setDir] = (0, import_react10.useState)("");
+    const [unsupported, setUnsupported] = (0, import_react10.useState)(false);
+    const cliApi = () => {
+      const anyWin = window;
+      if (anyWin.cukoAPI && typeof anyWin.cukoAPI.cliPathStatus === "function") return anyWin.cukoAPI;
+      if (anyWin.shellAPI && typeof anyWin.shellAPI.cliPathStatus === "function") return anyWin.shellAPI;
+      return null;
+    };
+    (0, import_react10.useEffect)(() => {
+      let alive = true;
+      (async () => {
+        const anyApi = cliApi();
+        if (!anyApi) {
+          setUnsupported(true);
+          return;
+        }
+        try {
+          const r = await anyApi.cliPathStatus();
+          if (!alive || !r) return;
+          if (r.success) {
+            setRegistered(!!r.registered);
+            setDir(String(r.dir || ""));
+          } else {
+            setTip(String(r.error || "\u8BFB\u53D6\u5931\u8D25"));
+          }
+        } catch (err) {
+          if (alive) setTip(String(err && err.message || err));
+        }
+      })();
+      return () => {
+        alive = false;
+      };
+    }, []);
+    const apply = async (next) => {
+      const anyApi = cliApi();
+      if (!anyApi || busy) return;
+      setBusy(true);
+      try {
+        const r = await anyApi.cliPathSet(next);
+        if (r && r.success) {
+          setRegistered(next);
+          setTip(next ? "\u5DF2\u52A0\u5165 PATH\uFF0C\u65B0\u5F00\u7EC8\u7AEF\u540E\u751F\u6548" : "\u5DF2\u4ECE PATH \u79FB\u9664\uFF0C\u65B0\u5F00\u7EC8\u7AEF\u540E\u751F\u6548");
+        } else {
+          setTip(String(r && r.error || "\u64CD\u4F5C\u5931\u8D25"));
+        }
+      } catch (err) {
+        setTip(String(err && err.message || err));
+      }
+      setBusy(false);
+    };
+    if (unsupported) return (0, import_react10.createElement)("div", { className: "ck-list-empty" }, "\u5F53\u524D\u7A97\u53E3\u4E0D\u652F\u6301\u547D\u4EE4\u884C\u5DE5\u5177\u8BBE\u7F6E");
+    return (0, import_react10.createElement)(
+      "div",
+      { className: "ck-card" },
+      (0, import_react10.createElement)(ToggleRow, {
+        label: "\u628A cuko \u52A0\u5165 PATH",
+        desc: "\u52A0\u5165\u540E\uFF0C\u4F9B\u5E94\u5546\u7A0B\u5E8F\u70B9\u4E00\u4E2A\u6309\u94AE\u5C31\u80FD\u628A Provider \u548C\u6A21\u578B\u914D\u7F6E\u8FDB\u6765\uFF08cuko provider add --url ...\uFF0C\u4E5F\u652F\u6301 --name / --protocol / --key-stdin / --json\uFF09\u3002\u53EA\u4FEE\u6539\u5F53\u524D\u7528\u6237\u7684 PATH\uFF0C\u91CD\u65B0\u6253\u5F00\u7EC8\u7AEF\u624D\u4F1A\u751F\u6548\u3002" + (dir3 ? "\u547D\u4EE4\u76EE\u5F55\uFF1A" + dir3 : ""),
+        checked: registered,
+        clickable: false,
+        onChange: (v) => {
+          void apply(v);
+        }
+      }),
+      tip ? (0, import_react10.createElement)("div", { className: "ck-set-row-desc", style: { marginTop: "6px" } }, tip) : null
     );
   }
 
@@ -118065,6 +118138,7 @@ body {
     const [activeTab, setActiveTab] = (0, import_react11.useState)("home");
     const [mainPanelId, setMainPanelId] = (0, import_react11.useState)(null);
     const [settingsOpen, setSettingsOpen] = (0, import_react11.useState)(false);
+    const [settingsTab, setSettingsTab] = (0, import_react11.useState)(void 0);
     const [mainSlotItems, setMainSlotItems] = (0, import_react11.useState)([]);
     (0, import_react11.useEffect)(() => {
       const refresh = () => setMainSlotItems(getSlotItems("main"));
@@ -118076,6 +118150,17 @@ body {
       if (anyApi.onCuckooReload) {
         anyApi.onCuckooReload((data) => {
           void reloadDshClients(data && data.pluginId, data ? data.enabled : void 0);
+        });
+      }
+    }, []);
+    (0, import_react11.useEffect)(() => {
+      const anyApi = api;
+      if (anyApi.onOpenSettings) {
+        anyApi.onOpenSettings((data) => {
+          const sidebar = document.getElementById("ck-sidebar");
+          if (sidebar && sidebar.classList.contains("ck-collapsed")) expandSidebar();
+          setSettingsTab(data && data.tab ? String(data.tab) : void 0);
+          setSettingsOpen(true);
         });
       }
     }, []);
@@ -118208,7 +118293,13 @@ body {
       mainOverlay,
       // 设置模态（Portal 挂到 body，全窗遮罩 + 居中对话框）
       settingsOpen ? (0, import_react_dom2.createPortal)(
-        (0, import_react11.createElement)(SettingsModal, { onClose: () => setSettingsOpen(false) }),
+        (0, import_react11.createElement)(SettingsModal, {
+          onClose: () => {
+            setSettingsOpen(false);
+            setSettingsTab(void 0);
+          },
+          initialTab: settingsTab
+        }),
         document.body
       ) : null
     );

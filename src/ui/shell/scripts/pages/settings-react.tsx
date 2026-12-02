@@ -52,8 +52,8 @@ function RefreshIcon() {
 }
 
 /** 开关卡（WorkBuddy 风格：标题 + 描述 + 大开关，整块可点） */
-function ToggleRow({ label, desc, checked, onChange }: { label: string; desc?: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return createElement('div', { className: 'ck-switch-card', onClick: () => onChange(!checked) },
+function ToggleRow({ label, desc, checked, onChange, clickable = true }: { label: string; desc?: string; checked: boolean; onChange: (v: boolean) => void; clickable?: boolean }) {
+  return createElement('div', { className: 'ck-switch-card', onClick: clickable ? () => onChange(!checked) : undefined },
     createElement('div', { className: 'ck-switch-text' },
       createElement('div', { className: 'ck-switch-label' }, label),
       desc ? createElement('div', { className: 'ck-switch-desc' }, desc) : null,
@@ -256,13 +256,13 @@ function UsageStats() {
 }
 
 /** 设置全屏模态 */
-export function SettingsModal({ onClose }: { onClose: () => void }) {
+export function SettingsModal({ onClose, initialTab }: { onClose: () => void; initialTab?: string }) {
   useHideAiView();
 
   const [data, setData] = useState<any>(null);
   const [themes, setThemes] = useState<[string, string][]>(THEME_BUILTINS);
   const [theme, setTheme] = useState('system');
-  const [active, setActive] = useState((window as any).cukoAPI ? 'cuko-api' : 'appearance');
+  const [active, setActive] = useState(initialTab || ((window as any).cukoAPI ? 'cuko-api' : 'appearance'));
 
   const pluginSections = useSlot(SETTINGS_SLOT);
 
@@ -717,6 +717,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const isCuko = !!(window as any).cukoAPI;
   const NAV: [string, string][] = [
     ['cuko-api', 'Cuko API'], // 针对 Cuko 独立窗口的模型配置
+    ['cli', '命令行工具'], // [261201-m7x2qd] cuko 命令的 PATH 开关
     ['cuko-prompt', '系统提示词'], // Cuko 专属：只改 cuko.md 对应模板，不选 provider
     ['appearance', '外观'],
     ['security', '网络安全'], // Cuko 窗口也需要这个
@@ -748,6 +749,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   let content: any = null;
   if (loading && active !== 'cuko-api') content = createElement('div', { className: 'ck-list-empty' }, '加载中…');
   else if (active === 'cuko-api') content = createElement(CukoSettings);
+  else if (active === 'cli') content = createElement(CukoCliSettings);
   else if (active === 'cuko-prompt') content = createElement(CukoPromptSettings);
   else if (active === 'appearance') content = appearance;
   else if (active === 'system-prompt') content = systemPrompt;
@@ -813,5 +815,73 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       // 顶栏下方显示"已保存"提示（自动保存状态）
       savedTip ? createElement('div', { className: 'ck-settings-saved ck-settings-saved-top' }, savedTip) : null,
     ),
+  );
+}
+
+/** [261201-m7x2qd] cuko 命令行：PATH 注册开关（左侧导航独立一栏） */
+function CukoCliSettings() {
+  const [registered, setRegistered] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [tip, setTip] = useState('');
+  const [dir, setDir] = useState('');
+  const [unsupported, setUnsupported] = useState(false);
+
+  const cliApi = () => {
+    const anyWin = window as any;
+    if (anyWin.cukoAPI && typeof anyWin.cukoAPI.cliPathStatus === 'function') return anyWin.cukoAPI;
+    if (anyWin.shellAPI && typeof anyWin.shellAPI.cliPathStatus === 'function') return anyWin.shellAPI;
+    return null;
+  };
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const anyApi = cliApi();
+      if (!anyApi) { setUnsupported(true); return; }
+      try {
+        const r = await anyApi.cliPathStatus();
+        if (!alive || !r) return;
+        if (r.success) {
+          setRegistered(!!r.registered);
+          setDir(String(r.dir || ''));
+        } else {
+          setTip(String(r.error || '读取失败'));
+        }
+      } catch (err: any) {
+        if (alive) setTip(String((err && err.message) || err));
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  const apply = async (next: boolean) => {
+    const anyApi = cliApi();
+    if (!anyApi || busy) return;
+    setBusy(true);
+    try {
+      const r = await anyApi.cliPathSet(next);
+      if (r && r.success) {
+        setRegistered(next);
+        setTip(next ? '已加入 PATH，新开终端后生效' : '已从 PATH 移除，新开终端后生效');
+      } else {
+        setTip(String((r && r.error) || '操作失败'));
+      }
+    } catch (err: any) {
+      setTip(String((err && err.message) || err));
+    }
+    setBusy(false);
+  };
+
+  if (unsupported) return createElement('div', { className: 'ck-list-empty' }, '当前窗口不支持命令行工具设置');
+
+  return createElement('div', { className: 'ck-card' },
+    createElement(ToggleRow, {
+      label: '把 cuko 加入 PATH',
+      desc: '加入后，供应商程序点一个按钮就能把 Provider 和模型配置进来（cuko provider add --url ...，也支持 --name / --protocol / --key-stdin / --json）。只修改当前用户的 PATH，重新打开终端才会生效。' + (dir ? '命令目录：' + dir : ''),
+      checked: registered,
+      clickable: false,
+      onChange: (v: boolean) => { void apply(v); },
+    }),
+    tip ? createElement('div', { className: 'ck-set-row-desc', style: { marginTop: '6px' } }, tip) : null,
   );
 }

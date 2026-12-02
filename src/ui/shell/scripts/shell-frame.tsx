@@ -163,6 +163,7 @@ function ShellFrame() {
   // DSH main 插槽面板 id（独立于 activeTab——侧栏不切，只在 .viewport 显示）
   const [mainPanelId, setMainPanelId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
   // P3：DSH main 插槽注册的组件（按 key 匹配 activeTab）
   const [mainSlotItems, setMainSlotItems] = useState<any[]>([]);
   useEffect(() => {
@@ -175,6 +176,18 @@ function ShellFrame() {
     const anyApi = api as any;
     if (anyApi.onCuckooReload) {
       anyApi.onCuckooReload((data: any) => { void reloadDshClients(data && data.pluginId, data ? data.enabled : undefined); });
+    }
+  }, []);
+  // [261201-m7x2qd] cuko 命令行配好 Provider 后，主进程要求打开设置页
+  useEffect(() => {
+    const anyApi = api as any;
+    if (anyApi.onOpenSettings) {
+      anyApi.onOpenSettings((data: any) => {
+        const sidebar = document.getElementById('ck-sidebar');
+        if (sidebar && sidebar.classList.contains('ck-collapsed')) expandSidebar();
+        setSettingsTab(data && data.tab ? String(data.tab) : undefined);
+        setSettingsOpen(true);
+      });
     }
   }, []);
   // 桥接：dsh-client-runtime 的 ctx.layout.selectPanel(id) → setActiveTab
@@ -272,7 +285,10 @@ function ShellFrame() {
     mainOverlay,
     // 设置模态（Portal 挂到 body，全窗遮罩 + 居中对话框）
     settingsOpen ? createPortal(
-      createElement(SettingsModal, { onClose: () => setSettingsOpen(false) }),
+      createElement(SettingsModal, {
+        onClose: () => { setSettingsOpen(false); setSettingsTab(undefined); },
+        initialTab: settingsTab,
+      }),
       document.body,
     ) : null,
   );

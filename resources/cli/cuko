@@ -1,0 +1,13 @@
+#!/bin/sh
+# [261201-m7x2qd-cuko-cli-provider] cuko 命令行入口（macOS/Linux）
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+APP_ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
+OS=$(uname -s | tr 'A-Z' 'a-z')
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64|amd64) ARCH=x64 ;;
+  arm64|aarch64) ARCH=arm64 ;;
+esac
+NODE_BIN="$APP_ROOT/runtime/$OS-$ARCH/bin/node"
+[ -x "$NODE_BIN" ] || NODE_BIN=node
+exec "$NODE_BIN" "$DIR/cuko.cjs" "$@"

@@ -141,6 +141,10 @@
         "to": "runtime"
       },
       {
+        "from": "resources/cli",
+        "to": "cli"
+      },
+      {
         "from": "resources/bundled-plugins",
         "to": "bundled-plugins"
       }

@@ -1571,6 +1571,43 @@ ipcMainForProfile.handle('get-mcp-tools', async (event: any) => {
   return { success: true, tools };
 });
 
+// [261201-m7x2qd] cuko 命令行配好 Provider 后：打开设置页并聚焦
+// 设置页只存在于壳窗口（shell.html）；Cuko 独立窗口没有，所以要按 URL 找，找不到就开一个默认壳窗口。
+function notifyCukoProviderAdded(result: any): void {
+  const payload = { tab: 'cuko-api', result };
+  // 设置页在 Cuko 独立窗口里（同一个 SettingsModal 组件），优先用它
+  let target: any = null;
+  try {
+    if (typeof cukoWindow !== 'undefined' && cukoWindow && !cukoWindow.isDestroyed()) target = cukoWindow;
+  } catch { /* ignore */ }
+  if (!target) {
+    try { openCukoWindow({ focus: true }); } catch (err: any) {
+      console.error('[cli] 打开 Cuko 窗口失败:', (err && err.message) || err);
+    }
+    try {
+      if (typeof cukoWindow !== 'undefined' && cukoWindow && !cukoWindow.isDestroyed()) target = cukoWindow;
+    } catch { /* ignore */ }
+  }
+  if (!target) {
+    try { openCukoOrFallback(); } catch { /* ignore */ }
+    return;
+  }
+  const send = () => {
+    try { target.webContents.send('cuko-open-settings', payload); } catch { /* ignore */ }
+  };
+  try {
+    if (target.webContents.isLoading()) target.webContents.once('did-finish-load', send);
+    else send();
+    // 壳页面里的 React 挂载略晚于 did-finish-load，补发一次
+    setTimeout(send, 1200);
+    if (target.isMinimized()) target.restore();
+    target.show();
+    target.focus();
+  } catch (err: any) {
+    console.error('[cli] 通知界面失败:', (err && err.message) || err);
+  }
+}
+
 // ========== 单实例锁 ==========
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -1589,6 +1626,25 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     setupAppMenu();
+    // [261201-m7x2qd] cuko 命令行：本地通道 + PATH 自注册（失败只记日志，不影响启动）
+    import('./cli-server.js').then((m: any) => {
+      try {
+        m.startCliServer({ db: globalDb, userDataDir: app.getPath('userData'), onProviderAdded: notifyCukoProviderAdded });
+        console.log('[cli] 本地通道已启动');
+      } catch (err: any) {
+        console.error('[cli] 本地通道启动失败:', (err && err.message) || err);
+      }
+    }).catch((err: any) => console.error('[cli] 模块加载失败:', (err && err.message) || err));
+    import('./cli-path.js').then((m: any) => {
+      try {
+        const cliDir = app.isPackaged ? path.join(process.resourcesPath, 'cli') : path.join(process.cwd(), 'resources', 'cli');
+        const portable = app.isPackaged && fs.existsSync(path.join(path.dirname(process.execPath), 'portable.flag'));
+        const r = m.ensureCukoOnPath({ cliDir, portable });
+        if (r.action === 'added') console.log('[cli] 已把 cuko 加入 PATH:', r.target);
+      } catch (err: any) {
+        console.error('[cli] PATH 注册失败:', (err && err.message) || err);
+      }
+    }).catch(() => {});
     // [261123-q4h7tn-cuko-openai] 把库里已有的明文 API 密钥迁移成密文。
     // 幂等：已加密的跳过；系统加密不可用（如 Linux 无密钥环）时整批跳过并告警，不静默降级。
     import('./secrets.js').then((m: any) => {
