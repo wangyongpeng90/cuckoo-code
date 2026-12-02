@@ -2,6 +2,7 @@ import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ModelBackend } from './types.js';
 import { GATEWAY_ERRORS, errorBody } from './errors.js';
+import { handleResponses } from './backends/capy/responses.js';
 
 /** 端口固定 3100：老用户的 baseUrl 本来就是它，升级后不用改任何配置。 */
 const DEFAULT_PORT = 3100;
@@ -39,6 +40,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, capy: ModelBack
       object: 'list',
       data: models.map((m) => ({ id: m.id, object: 'model', owned_by: capy.id, name: m.name, context: m.context, output: m.output })),
     });
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/v1/responses') {
+    await handleResponses(req, res);
     return;
   }
   sendJson(res, 404, errorBody(GATEWAY_ERRORS.notFound, '未知路径 ' + String(req.method) + ' ' + url.pathname));
