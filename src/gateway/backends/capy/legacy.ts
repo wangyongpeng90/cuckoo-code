@@ -15,8 +15,16 @@ export interface LegacyPaths {
 }
 
 /** 依次尝试：环境变量、当前目录、可执行文件同级、常见安装位置。 */
+let overrideDir: string | null = null;
+
+/** 由启动方指定：设置文件里写的旧数据目录优先。 */
+export function setLegacyDataDir(dir: string | null): void {
+  overrideDir = dir;
+}
+
 function candidateDirs(): string[] {
   const out: string[] = [];
+  if (overrideDir) out.push(overrideDir);
   const env = process.env.CUKO_LEGACY_CAPY_DATA;
   if (env) out.push(env);
   out.push(path.join(process.cwd(), 'cuko-api-provider-capy-data'));

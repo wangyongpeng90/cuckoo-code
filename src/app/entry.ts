@@ -1637,7 +1637,7 @@ if (!gotSingleInstanceLock) {
     }).catch((err: any) => console.error('[cli] 模块加载失败:', (err && err.message) || err));
     // [261202-cedcea] 内置模型网关：接管旧的 3100（Capy 走 /v1/responses，croli 走 /croli/v1）
     import('../gateway/index.js').then((m: any) => {
-      m.startGateway().then((h: any) => console.log('[gateway] 已监听 127.0.0.1:' + h.port))
+      m.startGateway({ userDataDir: app.getPath('userData') }).then((h: any) => console.log('[gateway] 已监听 127.0.0.1:' + h.port))
         .catch((err: any) => console.error('[gateway] 启动失败:', (err && err.message) || err));
     }).catch((err: any) => console.error('[gateway] 模块加载失败:', (err && err.message) || err));
     import('./cli-path.js').then((m: any) => {
