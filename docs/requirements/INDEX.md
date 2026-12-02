@@ -47,5 +47,6 @@
 | 261130-h4n8qw-cuko-openai-attachments | feature | [Cuko OpenAI 协议支持附件（图片直发 / 其他文件句柄文本）](./261130-h4n8qw-cuko-openai-attachments.md) | review | feat/261130-h4n8qw-cuko-openai-attachments | 2026-11-30 |
 | 261130-sweep-cuko-attachments | feature | [清理孤儿附件（删会话即删目录，启动清残渣）](./261130-sweep-cuko-attachments.md) | review | feat/261130-sweep-cuko-attachments | 2026-11-30 |
 | 261201-m7x2qd-cuko-cli-provider | feature | [cuko 命令行：供应商一键把 Provider 配置推进 Cuckoo](./261201-m7x2qd-cuko-cli-provider.md) | doing | feat/261201-m7x2qd-cuko-cli-provider | 2026-12-01 |
+| 261202-cedcea | feature | [内置模型网关：Capy 与 croli 直连](./261202-cedcea-builtin-model-gateway.md) | doing | feat/261202-cedcea-builtin-model-gateway | 2026-12-02 |
 
-共 42 个需求。
+共 43 个需求。
