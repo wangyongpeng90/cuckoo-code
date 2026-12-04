@@ -520,7 +520,8 @@ export function CukoSettings() {
           createElement('div', { style: { fontSize: '13px', color: 'var(--ck-text)' } }, '模型目录'),
           createElement('div', { style: { display: 'flex', gap: '12px' } },
             createElement('button', { style: linkBtnStyle, onClick: addManualModel }, '+ 添加模型'),
-            createElement('button', { style: linkBtnStyle, onClick: fetchModels, disabled: cukoLoading }, cukoLoading ? '获取中...' : '获取可用模型')
+            createElement('button', { style: linkBtnStyle, onClick: fetchModels, disabled: cukoLoading }, cukoLoading ? '获取中...' : '获取可用模型'),
+
           )
         ),
         cukoErr ? createElement('div', { style: { color: 'var(--ck-danger)', fontSize: 12, marginBottom: 8 } }, cukoErr) : null,

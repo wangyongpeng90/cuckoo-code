@@ -66,7 +66,8 @@ export async function requestModelList(
 }
 
 /** 刷新：只更新接口信息；接口没返回的标 listed=0，不删除，不碰用户修改 */
-export function mergeListedModels(db: any, providerId: string, listed: ListedModel[]): void {
+export function mergeListedModels(db: any, providerId: string, listed: ListedModel[], options?: { prune?: boolean }): void {
+  const prune = options?.prune === true;
   const now = nowLocalIso();
   db.exec('BEGIN');
   try {
@@ -79,8 +80,11 @@ export function mergeListedModels(db: any, providerId: string, listed: ListedMod
     }
     const rows = db.prepare('SELECT model_id FROM cuko_models WHERE provider_id = ?').all(providerId) as any[];
     const mark = db.prepare('UPDATE cuko_models SET listed = 0, updated_at = ? WHERE provider_id = ? AND model_id = ?');
+    const drop = db.prepare('DELETE FROM cuko_models WHERE provider_id = ? AND model_id = ?');
     for (const r of rows) {
-      if (!ids.has(r.model_id)) mark.run(now, providerId, r.model_id);
+      if (ids.has(r.model_id)) continue;
+      if (prune) drop.run(providerId, r.model_id);
+      else mark.run(now, providerId, r.model_id);
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -181,13 +185,13 @@ export interface RefreshModelsResult {
 }
 
 /** 按库里存的地址与密钥重新拉一次模型列表；只动 api_meta */
-export async function refreshProviderModels(db: any, providerId: string): Promise<RefreshModelsResult> {
+export async function refreshProviderModels(db: any, providerId: string, prune = false): Promise<RefreshModelsResult> {
   const row = db.prepare('SELECT base_url, api_key FROM cuko_providers WHERE id = ?').get(providerId) as any;
   if (!row) return { count: 0, error: 'Provider 不存在：' + providerId };
   let key: string | null = null;
   if (row.api_key) key = (await readProviderSecret(db, providerId)) || null;
   const fetched = await requestModelList(String(row.base_url || ''), key);
-  mergeListedModels(db, providerId, fetched.listed);
+  mergeListedModels(db, providerId, fetched.listed, { prune });
   return { count: fetched.listed.length };
 }
 

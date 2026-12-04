@@ -18,6 +18,20 @@ contextBridge.exposeInMainWorld('cukoAPI', {
   // [261123-q4h7tn-cuko-openai] 按表单地址 / 密钥获取模型（返回合并后的列表，不写库）
   // 未填 apiKey 时会用库里已存的（不把明文回显到界面）
   fetchModels: (params: any) => ipcRenderer.invoke('cuko:fetch-models', params),
+  // [261202-cedcea] capy 账号的浏览器登录
+  capyLoginStart: () => ipcRenderer.invoke('cuko:capy-login-start'),
+  capyLoginStatus: () => ipcRenderer.invoke('cuko:capy-login-status'),
+  capyAccounts: () => ipcRenderer.invoke('cuko:capy-accounts'),
+  capyAccountRefresh: () => ipcRenderer.invoke('cuko:capy-account-refresh'),
+  capyProxyGet: () => ipcRenderer.invoke('cuko:capy-proxy-get'),
+  capyProxySet: (value: string) => ipcRenderer.invoke('cuko:capy-proxy-set', value),
+  capyEgressCheck: () => ipcRenderer.invoke('cuko:capy-egress-check'),
+  croliLoginStart: () => ipcRenderer.invoke('cuko:croli-login-start'),
+  croliLoginStatus: () => ipcRenderer.invoke('cuko:croli-login-status'),
+  croliStatus: () => ipcRenderer.invoke('cuko:croli-status'),
+  croliRefresh: () => ipcRenderer.invoke('cuko:croli-refresh'),
+  croliAccountDelete: (id: string) => ipcRenderer.invoke('cuko:croli-account-delete', id),
+  capyAccountDelete: (userId: string) => ipcRenderer.invoke('cuko:capy-account-delete', userId),
   // [261123-q4h7tn-cuko-openai] 系统加密是否可用（设置页据此提示能否安全保存密钥）
   getEncryptionStatus: () => ipcRenderer.invoke('cuko:get-encryption-status'),
   // [261123-q4h7tn-cuko-openai] 把已有的明文密钥迁移成密文（幂等）

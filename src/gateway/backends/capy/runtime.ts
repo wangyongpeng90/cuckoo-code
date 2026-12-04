@@ -30,10 +30,16 @@ export function loadRuntimeConfig(): CapyRuntimeConfig | null {
   const paths = legacyPaths();
   if (!paths) return null;
   const cfg = readJson<any>(paths.configFile) ?? {};
+  const device = readDevice(paths.deviceFile) as any;
+  const pick = (a: unknown, b: unknown): string | null => {
+    if (typeof a === 'string' && a.length > 0) return a;
+    if (typeof b === 'string' && b.length > 0) return b;
+    return null;
+  };
   return {
     dataDir: paths.dataDir,
-    orgId: typeof cfg.orgId === 'string' ? cfg.orgId : null,
-    deviceId: typeof cfg.deviceId === 'string' ? cfg.deviceId : null,
+    orgId: pick(cfg.orgId, device?.orgId),
+    deviceId: pick(cfg.deviceId, device?.deviceId),
     models: Array.isArray(cfg.models) ? cfg.models : [],
     turnTimeoutMs: Number(cfg.turnTimeoutMs) > 0 ? Number(cfg.turnTimeoutMs) : 600000,
   };
@@ -57,12 +63,24 @@ export async function currentToken(): Promise<string> {
   return jwt;
 }
 
-export function makeClient(orgId: string): CapyClient {
-  return new CapyClient({ token: currentToken, orgId });
+export function makeClient(orgId: string, token: () => Promise<string> = currentToken): CapyClient {
+  return new CapyClient({ token, orgId });
 }
 
 let tunnel: TunnelHandle | null = null;
 let tunnelStatus = 'offline';
+
+/** 等隧道建连：ensureTunnel 之后调用，最多等 timeoutMs。 */
+export function waitForTunnel(timeoutMs: number): Promise<boolean> {
+  if (tunnelStatus === 'ready') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      if (tunnelStatus === 'ready') { clearInterval(timer); resolve(true); return; }
+      if (Date.now() - startedAt >= timeoutMs) { clearInterval(timer); resolve(false); }
+    }, 200);
+  });
+}
 
 export function getTunnelStatus(): string {
   return tunnelStatus;

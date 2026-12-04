@@ -18,7 +18,14 @@ import { nowLocalIso } from '../../infra/time.js';
 import { splitPromptByH1 } from '../cuko-run-protocol.js';
 import { attachmentsRoot, readAttachmentBase64, removeSessionAttachments } from '../cuko-attachments.js';
 import { normalizeProtocol, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
-import { saveProvider, refreshProviderModels, requestModelList, parseMetaText, cleanMeta, displayName } from '../cuko-provider-store.js';
+import { connectAccount } from '../capy-account.js';
+import { applyProxy, checkEgress, egressFetch, loadProxy, readSystemProxy } from '../capy-egress.js';
+import { croliStatus, removeCroliAccount, setCroliDataDir } from '../croli-account.js';
+import { getLoginState, startCroliLogin } from '../croli-login.js';
+import { setHttpTransport } from '../../gateway/backends/capy/client.js';
+import { gatewayBaseUrl, setGatewayPort } from '../../gateway/endpoint.js';
+import { glog } from '../../gateway/backends/capy/log.js';
+import { saveProvider, refreshProviderModels, requestModelList, mergeListedModels, parseMetaText, cleanMeta, displayName } from '../cuko-provider-store.js';
 import { ensureCukoOnPath, removeCukoFromPath, cliPathRegistered } from '../cli-path.js';
 import type { ProtocolGuess } from '../cuko-openai.js';
 import type { ListedModel } from '../cuko-openai.js';
@@ -40,6 +47,8 @@ import { cukoQueue } from '../cuko-queue.js';
 // [261127-w3pd8n-cuko-default-workspace] 默认工作区
 import { resolveDefaultWorkspace } from '../cuko-default-workspace.js';
 import { kickCukoQueue, runQueueItemNow } from '../cuko-runner.js';
+import { startBrowserLogin, getBrowserLoginStatus } from '../capy-login.js';
+import { listAccounts, deleteAccount, setAccountReadyHook } from '../capy-account.js';
 const require = createRequire(import.meta.url);
 const { ipcMain, app } = require('electron');
 
@@ -97,9 +106,241 @@ function mergeFetchedForForm(current: any[], listed: ListedModel[]): any[] {
   });
 }
 
+// [261202-cedcea] capy 数据目录跟着安装目录走：打包后是 exe 同级，开发时是项目根，
+// 整体可拷贝、可搬移，与旧 provider 的约定保持一致
+function capyDataDir(): string {
+  const base = app.isPackaged ? path.dirname(app.getPath('exe')) : app.getAppPath();
+  return path.join(base, 'cuko-api-provider-capy-data');
+}
+
+// [261202-cedcea] 隧道只在内存里，重启后得有人去连。按账号做冷却，
+// 免得每 2 秒重连一次；「刷新设备状态」走 force 强制重来。
+const lastConnectAttempt = new Map<string, number>();
+const CONNECT_COOLDOWN_MS = 8000;
+function kickAccountConnects(force: boolean): void {
+  try {
+    const dir = capyDataDir();
+    const now = Date.now();
+    for (const account of listAccounts(dir)) {
+      if (!account.device || !account.device.deviceId) continue;
+      if (account.tunnel === 'ready' || account.tunnel === 'connecting') continue;
+      const last = lastConnectAttempt.get(account.userId) ?? 0;
+      if (!force && now - last < CONNECT_COOLDOWN_MS) continue;
+      lastConnectAttempt.set(account.userId, now);
+      const who = String(account.alias ?? account.userId).slice(0, 24);
+      glog('conn', '开始连接 ' + who + ' 设备=' + account.device.deviceId.slice(0, 12));
+      void connectAccount(dir, account.userId, (s) => glog('conn', '步骤 ' + who + ' ' + JSON.stringify(s).slice(0, 300)))
+        .then((r) => glog('conn', '结果 ' + who + ' ok=' + r.ok + ' 错误=' + (r.error ?? '-')))
+        .catch((e) => glog('conn', '异常 ' + who + ' ' + String(e?.message ?? e)));
+    }
+  } catch (e: any) { glog('conn', '扫描账号失败 ' + String(e?.message ?? e)); }
+}
+
+const FREE_PROVIDER_ID = 'cuckoo-free-api-model-cuko-api';
+const FREE_PROVIDER_NAME = 'cuko-api 版免费模型';
+// 进程内只自动刷一次：把加账号之前残留的裸 id 清掉，之后交给用户手动刷新
+let freeRefreshedOnBoot = false;
+
+// [261202-cedcea] croli：OpenAI 兼容协议，provider 指向本地签名代理
+const CHAT_COMPLETIONS_PROVIDER_ID = 'cuckoo-free-api-model-chat-completions-api';
+const CHAT_COMPLETIONS_PROVIDER_NAME = 'Chat Completions API 版免费模型';
+// 改名前的单账号 croli provider：开机连同模型一起清掉，免得多拉里留一条没有模型的死条目
+const LEGACY_CROLI_PROVIDER_ID = 'cuckoo-free-api-model-croli';
+let chatCompletionsBooted = false;
+
+function chatCompletionsProviderBase() {
+  return gatewayBaseUrl() + '/chat-completions';
+}
+
+async function ensureChatCompletionsProvider() {
+  const db = getDb();
+  if (!db) return;
+  try {
+    const baseUrl = chatCompletionsProviderBase();
+    const row = db.prepare('SELECT base_url FROM cuko_providers WHERE id = ?').get(CHAT_COMPLETIONS_PROVIDER_ID);
+    if (!row) {
+      await saveProvider(db, { id: CHAT_COMPLETIONS_PROVIDER_ID, name: CHAT_COMPLETIONS_PROVIDER_NAME, baseUrl, protocol: 'openai', apiKey: '', models: [] });
+      return;
+    }
+    if (String(row.base_url || '') === baseUrl) return;
+    db.prepare('UPDATE cuko_providers SET base_url = ?, updated_at = ? WHERE id = ?').run(baseUrl, nowLocalIso(), CHAT_COMPLETIONS_PROVIDER_ID);
+  } catch (e) {
+    console.warn('[cuko] 初始化 croli provider 失败：' + String((e as any)?.message ?? e));
+  }
+}
+
+/**
+ * [261202-cedcea] croli 的 /models 只给 id 和名字，不给能力。实测上游认 reasoning_effort、
+ * 响应里回 reasoning_content，所以这里补一份档位；生图模型不补。
+ */
+const CHAT_COMPLETIONS_LEVELS = ['low', 'medium', 'high', 'max'];
+function applyReasoningMeta(db: any): void {
+  try {
+    const rows = db.prepare('SELECT model_id, api_meta FROM cuko_models WHERE provider_id = ?').all(CHAT_COMPLETIONS_PROVIDER_ID) as any[];
+    const stmt = db.prepare('UPDATE cuko_models SET api_meta = ? WHERE provider_id = ? AND model_id = ?');
+    for (const row of rows) {
+      if (/seedream|image/i.test(String(row.model_id))) continue;
+      const meta: any = parseMetaText(row.api_meta) || {};
+      if (meta.reasoningEnabled) continue;
+      meta.reasoningEnabled = true;
+      meta.reasoningLevels = CHAT_COMPLETIONS_LEVELS.map((id) => ({ id }));
+      meta.defaultEffort = 'medium';
+      stmt.run(JSON.stringify(meta), CHAT_COMPLETIONS_PROVIDER_ID, row.model_id);
+    }
+  } catch (e: any) {
+    console.warn('[cuko] 补 croli 思考档位失败：' + String(e?.message ?? e));
+  }
+}
+
+async function refreshChatCompletionsProvider() {
+  const db = getDb();
+  if (!db) return;
+  try {
+    const row = db.prepare('SELECT base_url FROM cuko_providers WHERE id = ?').get(CHAT_COMPLETIONS_PROVIDER_ID);
+    if (!row) return;
+    // 先补一次：列表拉失败（网关没起来、上游抽风）时档位也不能丢
+    applyReasoningMeta(db);
+    const listed = (await requestModelList(String(row.base_url || chatCompletionsProviderBase()), null)).listed;
+    mergeListedModels(db, CHAT_COMPLETIONS_PROVIDER_ID, listed, { prune: true });
+    // 再补一次：这一轮新加进来的模型行还没有 meta
+    applyReasoningMeta(db);
+    console.warn('[cuko] croli 模型目录已刷新，共 ' + listed.length + ' 个');
+  } catch (e) {
+    console.warn('[cuko] 刷新 croli 模型失败：' + String((e as any)?.message ?? e));
+  }
+}
+
+/**
+ * [261202-cedcea] 打开 Cuko 窗口时保证内置免费模型 provider 存在，且地址指向本机网关。
+ * 只纠正端口，不覆盖用户改过的模型与密钥。
+ */
+/** 改名前的 croli provider 留着会让人以为还能用：连它的模型行一起删掉。 */
+function dropLegacyCroliProvider(): void {
+  try {
+    const db = getDb();
+    if (!db) return;
+    const row = db.prepare('SELECT id FROM cuko_providers WHERE id = ?').get(LEGACY_CROLI_PROVIDER_ID);
+    if (!row) return;
+    db.prepare('DELETE FROM cuko_models WHERE provider_id = ?').run(LEGACY_CROLI_PROVIDER_ID);
+    db.prepare('DELETE FROM cuko_providers WHERE id = ?').run(LEGACY_CROLI_PROVIDER_ID);
+    console.warn('[cuko] 已清理改名前的 croli provider');
+  } catch { /* 清不掉不影响新条目 */ }
+}
+
+function ensureFreeProvider(): void {
+  kickAccountConnects(false);
+  dropLegacyCroliProvider();
+  if (!chatCompletionsBooted) {
+    chatCompletionsBooted = true;
+    void (async () => { await ensureChatCompletionsProvider(); await refreshChatCompletionsProvider(); })();
+  }
+  if (!freeRefreshedOnBoot) {
+    freeRefreshedOnBoot = true;
+    void refreshFreeProvider();
+  }
+  try {
+    const db = getDb();
+    if (!db) return;
+    const baseUrl = gatewayBaseUrl();
+    const row = db.prepare('SELECT base_url, name FROM cuko_providers WHERE id = ?').get(FREE_PROVIDER_ID) as any;
+    if (!row) {
+      void saveProvider(db, {
+        id: FREE_PROVIDER_ID,
+        name: FREE_PROVIDER_NAME,
+        baseUrl,
+        protocol: 'cuko',
+        apiKey: '',
+        models: [],
+      }).then(() => refreshFreeProvider()).catch(() => undefined);
+      return;
+    }
+    if (String(row.base_url || '') === baseUrl && String(row.name || '') === FREE_PROVIDER_NAME) return;
+    db.prepare('UPDATE cuko_providers SET name = ?, base_url = ?, updated_at = ? WHERE id = ?').run(FREE_PROVIDER_NAME, baseUrl, nowLocalIso(), FREE_PROVIDER_ID);
+    console.warn('[cuko] 内置免费模型 provider 的地址已同步为 ' + baseUrl);
+  } catch (e: any) {
+    console.warn('[cuko] 初始化内置免费模型 provider 失败：' + String(e?.message ?? e));
+  }
+}
+
+/**
+ * 网关启动成功后由 entry 调用：把最终端口写进注册表，并立刻校验/同步内置 provider。
+ * 端口要到 listen 成功才确定（3100 被占则 +1），不能只靠打开窗口时那一次 ensureFreeProvider。
+ */
+export function syncFreeProviderPort(port: number): void {
+  if (!Number.isInteger(port) || port <= 0) return;
+  setGatewayPort(port);
+  freeRefreshedOnBoot = false;
+  ensureFreeProvider();
+}
+
+/** [261202-cedcea] 拉一次内置网关的模型目录，写进「Cuckoo 免费模型」这条 provider。 */
+async function refreshFreeProvider(): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  try {
+    const row = db.prepare('SELECT base_url FROM cuko_providers WHERE id = ?').get(FREE_PROVIDER_ID) as any;
+    if (!row) return;
+    const { listed } = await requestModelList(String(row.base_url || gatewayBaseUrl()), null);
+    mergeListedModels(db, FREE_PROVIDER_ID, listed, { prune: true });
+    console.warn('[cuko] 已刷新内置免费模型目录，共 ' + listed.length + ' 个');
+  } catch (e: any) {
+    console.warn('[cuko] 刷新内置免费模型失败：' + String(e?.message ?? e));
+  }
+}
+
 export function registerCukoIpc(): void {
   // ====== 市场 ======
-  ipcMain.handle('cuko:market-list', async (_event: any, topic: string) => {
+  // [261202-cedcea] capy 数据目录跟着安装目录走：打包后是 exe 同级，开发时是项目根，
+// 整体可拷贝、可搬移，与旧 provider 的约定保持一致
+
+// [261202-cedcea] capy 账号的浏览器登录：起 Chrome，后台轮询 cookie
+ipcMain.handle('cuko:capy-login-start', () => startBrowserLogin(capyDataDir()));
+ipcMain.handle('cuko:capy-login-status', () => getBrowserLoginStatus());
+// [261202-cedcea] 免费模型锁区，Capy 的 API 必须能从支持国家发出：注入走代理 session 的 fetch
+setHttpTransport(egressFetch);
+void applyProxy(capyDataDir(), loadProxy(capyDataDir()));
+setCroliDataDir(capyDataDir());
+ipcMain.handle('cuko:capy-proxy-get', () => ({ proxy: loadProxy(capyDataDir()), system: readSystemProxy() }));
+ipcMain.handle('cuko:capy-proxy-set', async (_event: any, value: string) => {
+  try {
+    await applyProxy(capyDataDir(), String(value ?? ''));
+    return { ok: true, proxy: loadProxy(capyDataDir()) };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message ?? e) };
+  }
+});
+ipcMain.handle('cuko:capy-egress-check', () => checkEgress(loadProxy(capyDataDir())));
+ipcMain.handle('cuko:croli-login-start', () => startCroliLogin(capyDataDir()));
+ipcMain.handle('cuko:croli-login-status', () => getLoginState());
+ipcMain.handle('cuko:croli-status', () => croliStatus());
+ipcMain.handle('cuko:croli-refresh', async () => {
+  await ensureChatCompletionsProvider();
+  await refreshChatCompletionsProvider();
+  return { ok: true };
+});
+ipcMain.handle('cuko:croli-account-delete', (_event: any, id: string) => {
+  removeCroliAccount(capyDataDir(), String(id));
+  void refreshChatCompletionsProvider();
+  return { ok: true };
+});
+ipcMain.handle('cuko:capy-accounts', () => {
+  kickAccountConnects(false);
+  return listAccounts(capyDataDir());
+});
+ipcMain.handle('cuko:capy-account-refresh', () => {
+  kickAccountConnects(true);
+  return { ok: true };
+});
+ipcMain.handle('cuko:capy-account-delete', (_event: any, userId: string) => {
+  deleteAccount(capyDataDir(), String(userId));
+  // 账号删掉后模型目录要立刻跟着变，否则下拉里还留着已经用不了的条目
+  void refreshFreeProvider();
+  return { ok: true };
+});
+// [261202-cedcea] 新账号接续完成后，顺手把免费模型目录刷一遍
+setAccountReadyHook(() => { void refreshFreeProvider(); });
+
+ipcMain.handle('cuko:market-list', async (_event: any, topic: string) => {
     try {
       const httpGet = createElectronHttpGet();
       const r = await searchPlugins({ httpGet, topic: topic || 'cuko-api', force: true });
@@ -134,6 +375,7 @@ export function registerCukoIpc(): void {
   // [261123-q4h7tn-cuko-openai] 密钥一律不出主进程：这里只返回「是否已设置」与掩码，
   // 不再把 api_key 原文送到渲染进程（渲染进程加载插件 / Markdown，攻击面比主进程大得多）
   ipcMain.handle('cuko:list-providers', async () => {
+    ensureFreeProvider();
     const db = getDb();
     if (!db) return [];
     try {
@@ -183,7 +425,7 @@ export function registerCukoIpc(): void {
       const errors: string[] = [];
       await Promise.all(providers.map(async (p: any) => {
         try {
-          const r = await refreshProviderModels(db, p.id);
+          const r = await refreshProviderModels(db, p.id, p.id === FREE_PROVIDER_ID || p.id === CHAT_COMPLETIONS_PROVIDER_ID);
           if (r.error) errors.push(p.name + ': ' + r.error);
         } catch (err: any) {
           errors.push(p.name + ': ' + (err?.message || String(err)));

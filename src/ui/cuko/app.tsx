@@ -30,6 +30,10 @@ import { AttachmentUI } from '@/components/assistant-ui/elements/attachment.aui'
 import { useAttachmentState } from '@/components/assistant-ui/elements/attachment-state';
 import { Thread } from '@/components/assistant-ui/elements/thread.aui';
 import { SessionTree } from '@/ui/cuko/session-tree';
+import { CapySettingsPanel } from '@/ui/cuko/capy-settings';
+import { showRegionAlert } from '@/ui/cuko/region-alert';
+import { CroliSettingsPanel } from '@/ui/cuko/croli-settings';
+import { consumeCapyPanelRequest, onCapyPanelRequest, requestCapyPanel } from '@/ui/cuko/capy-panel';
 import { SessionIdDialog } from '@/ui/cuko/session-id-dialog';
 import { SystemPromptDialog } from '@/ui/cuko/system-prompt-dialog';
 import { ModelSwitchDialog } from '@/ui/cuko/model-switch-dialog';
@@ -276,11 +280,15 @@ function extractText(content: AppendMessage['content']): string {
 // ============ 模型选择器组件 ============
 // [261123-q4h7tn-cuko-openai] 模型选择器：两级菜单（模型 / 推理等级），参考 deepseek-harness
 // disabled 只禁止切模型（运行中）；推理等级运行中也能改，下一次请求生效
-function ModelSelector({ providers, config, setConfig, disabled, onRefresh, effort, onEffortChange }: { providers: CukoProvider[]; config: Config; setConfig: (c: Config) => void; disabled?: boolean; onRefresh?: () => Promise<void>; effort?: string | null; onEffortChange?: (id: string) => void }) {
+function ModelSelector({ providers, config, setConfig, disabled, onRefresh, effort, onEffortChange, onStartFreeChat }: { providers: CukoProvider[]; config: Config; setConfig: (c: Config) => void; disabled?: boolean; onRefresh?: () => Promise<void>; effort?: string | null; onEffortChange?: (id: string) => void; onStartFreeChat?: (providerId: string, modelId: string) => void }) {
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState<'model' | 'effort' | null>(null);
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [freeOpen, setFreeOpen] = useState(false);
+  const [freeStep, setFreeStep] = useState<'list' | 'capy'>('list');
+  const [freeMsg, setFreeMsg] = useState('');
+  const closeFree = () => { setFreeOpen(false); setFreeStep('list'); setFreeMsg(''); };
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // 点击外部关闭
@@ -378,6 +386,9 @@ function ModelSelector({ providers, config, setConfig, disabled, onRefresh, effo
 
           {sub === 'model' && !disabled && (
             <div className="absolute flex flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg" style={subPanelStyle(288)}>
+              <button type="button" data-ck="free-models-btn" onClick={() => requestCapyPanel('list')} className="w-full border-b px-3 py-2 text-left text-xs font-medium text-primary transition-colors hover:bg-accent">
+                获取免费模型
+              </button>
               <div className="flex items-center justify-between border-b bg-muted/30 px-3 py-2 text-xs">
                 <span className="font-medium text-foreground">Provider</span>
                 <span className="text-muted-foreground">{currentProvider ? currentProvider.name : '未选择'}</span>
@@ -835,6 +846,11 @@ function ChatApp() {
   useCukoTheme();
   const [providers, setProviders] = useState<CukoProvider[]>([]);
   const [config, setConfig] = useState<Config>({ providerId: '', modelId: '' });
+  // [261202-cedcea] 获取免费模型面板挂在 App 顶层：侧栏按钮、自动弹窗、
+  // 模型下拉里那个按钮都改同一份 state，不跨组件传信号。
+  const [freePanel, setFreePanel] = useState<{ open: boolean; step: 'list' | 'capy' | 'croli'; msg: string }>({ open: false, step: 'list', msg: '' });
+  const openFreePanel = (step: 'list' | 'capy' | 'croli') => setFreePanel({ open: true, step, msg: '' });
+  const closeFreePanel = () => setFreePanel({ open: false, step: 'list', msg: '' });
   // [261123-q4h7tn-cuko-openai] 当前会话库里存的推理等级（null = 用模型默认档位）；还没建会话时先记在这里
   const [effort, setEffort] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1127,8 +1143,12 @@ function ChatApp() {
       setProviders(list);
 
       const active = await window.cukoAPI.getActive();
-      if (active && active.providerId && active.modelId) {
-        setConfig({ providerId: active.providerId, modelId: active.modelId });
+      // 账号删掉后 active 里可能还指着已经不存在的模型，启动时校验一次，
+      // 否则会被当成「已配置」，自动弹窗永远不触发。
+      const activeOk = !!(active && active.providerId && active.modelId
+        && list.some((p: any) => p.id === active.providerId && (p.models || []).some((m: any) => m.id === active.modelId)));
+      if (activeOk && active) {
+        setConfig({ providerId: String(active.providerId), modelId: String(active.modelId) });
       } else if (list.length > 0 && list[0].models.length > 0) {
         const defaultConfig = { providerId: list[0].id, modelId: list[0].models[0].id };
         setConfig(defaultConfig);
@@ -1140,6 +1160,28 @@ function ChatApp() {
     }
     init();
   }, []);
+
+  // [261202-cedcea] 首启动一个模型都没选中时，直接把「获取免费模型」推给用户。
+  // 延迟 2.5 秒是因为内置 provider 的模型目录要等账号就绪后才异步刷新。
+  // 模型下拉里的「获取免费模型」按钮走模块通道，落到同一份 state
+  useEffect(() => {
+    const off = onCapyPanelRequest((step) => openFreePanel(step === 'capy' ? 'capy' : 'list'));
+    const queued = consumeCapyPanelRequest();
+    if (queued) openFreePanel(queued === 'capy' ? 'capy' : 'list');
+    return off;
+  }, []);
+
+  const autoFreePrompted = useRef(false);
+  useEffect(() => {
+    if (autoFreePrompted.current) return;
+    if (config.providerId && config.modelId) return;
+    const timer = setTimeout(() => {
+      if (autoFreePrompted.current) return;
+      autoFreePrompted.current = true;
+      openFreePanel('list');
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [config.providerId, config.modelId]);
 
   // 刷新会话列表
   const refreshThreads = async () => {
@@ -1233,12 +1275,12 @@ function ChatApp() {
   };
 
   // 新建会话（可指定项目目录；不传则用当前 activeWorkspace）
-  const switchNewThread = async (projectDir?: string) => {
+  const switchNewThread = async (projectDir?: string, overrideProviderId?: string, overrideModelId?: string) => {
     // 新建前先保存当前会话的输入框草稿
     stashDraft(currentThreadIdRef.current);
     const newId = crypto.randomUUID();
     const targetDir = projectDir || activeWorkspace?.path || undefined;
-    await (window.cukoAPI as any).createSession(newId, config.providerId || undefined, config.modelId || undefined, targetDir);
+    await (window.cukoAPI as any).createSession(newId, overrideProviderId || config.providerId || undefined, overrideModelId || config.modelId || undefined, targetDir);
     if (projectDir && projectDir !== activeWorkspace?.path) {
       const ws = workspaces.find((w) => w.path === projectDir);
       if (ws) setActiveWorkspace(ws);
@@ -1250,6 +1292,8 @@ function ChatApp() {
     // [261123-q4h7tn-cuko-openai] 新会话用模型默认档位
     setEffort(null);
     restoreDraft(newId);
+    // [261202-cedcea] 带模型新建时直接落到该模型，不走「切换模型」那条会弹压缩确认的路径
+    if (overrideProviderId && overrideModelId) setConfig({ providerId: overrideProviderId, modelId: overrideModelId });
     await refreshThreads();
   };
 
@@ -1536,6 +1580,7 @@ function ChatApp() {
         case 'run-complete': {
           setRunningSessions((prev) => prev.filter((id) => id !== sid));
           if (ev.status === 'error' && ev.error && isCurrent(sid)) {
+            if (/region_unsupported|available only in these countries/i.test(String(ev.error))) showRegionAlert(String(ev.error));
             setMessages((prev) => {
               const last = prev[prev.length - 1];
               if (last && last.role === 'assistant' && typeof last.content === 'string' && last.content.includes(ev.error)) return prev;
@@ -1800,7 +1845,18 @@ function ChatApp() {
         onAdd={handleAddWorkspace}
       />
       {hasAnyModel ? (
-        <ModelSelector providers={providers} config={config} setConfig={handleConfigUpdate} disabled={modelSwitchLocked} onRefresh={handleRefreshModels} effort={effort} onEffortChange={handleEffortChange} />
+        <ModelSelector
+          providers={providers}
+          config={config}
+          setConfig={handleConfigUpdate}
+          disabled={modelSwitchLocked}
+          onRefresh={handleRefreshModels}
+          effort={effort}
+          onEffortChange={handleEffortChange}
+          onStartFreeChat={(pid: string, mid: string) => {
+            void switchNewThread(undefined, pid, mid);
+          }}
+        />
       ) : (
         <button
           type="button"
@@ -1817,14 +1873,77 @@ function ChatApp() {
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
+      {freePanel.open ? (
+        <div
+          className="text-foreground fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) closeFreePanel(); }}
+        >
+          <div role="dialog" aria-modal="true" aria-label="获取免费模型" data-ck="free-dialog" className="bg-background max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-xl border p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-sm font-medium">{freePanel.step === 'capy' ? 'capy' : freePanel.step === 'croli' ? 'croli' : '获取免费模型'}</h2>
+              <button type="button" onClick={closeFreePanel} aria-label="关闭" className="text-muted-foreground hover:text-foreground -mt-1 -mr-1 rounded-md px-1.5 text-base leading-none">×</button>
+            </div>
+            {freePanel.step === 'list' ? (
+              <div className="mt-4 flex flex-col gap-2">
+                <button type="button" data-ck="free-capy" onClick={() => setFreePanel({ open: true, step: 'capy', msg: '' })} className="hover:bg-accent flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors">
+                  <span className="flex shrink-0 flex-col gap-0.5">
+                    <span className="text-xs font-medium">capy</span>
+                    <span className="text-muted-foreground text-[11px]">需要科学上网</span>
+                  </span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="text-muted-foreground truncate text-right text-[11px]">deepseek-v4.1-flash · glm-5.3-flash · particle-1</span>
+                    <span className="text-muted-foreground shrink-0">›</span>
+                  </span>
+                </button>
+                <button type="button" data-ck="free-croli" onClick={() => openFreePanel('croli')} className="hover:bg-accent flex w-full items-center justify-between gap-3 rounded-lg border p-3 text-left transition-colors">
+                  <span className="flex shrink-0 flex-col gap-0.5">
+                    <span className="text-xs font-medium">croli</span>
+                    <span className="text-muted-foreground text-[11px]">每日可领积分</span>
+                  </span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="text-muted-foreground truncate text-right text-[11px]">gpt-5.6-luna · gpt-6.1-sol · claude-opus-5.5 · DeepSeek-V4.1-Flash · seedream-5-5</span>
+                    <span className="text-muted-foreground shrink-0">›</span>
+                  </span>
+                </button>
+                {freePanel.msg ? <div className="text-muted-foreground text-[11px]">{freePanel.msg}</div> : null}
+              </div>
+            ) : freePanel.step === 'capy' ? (
+              <div className="mt-4 flex flex-col gap-3">
+                <CapySettingsPanel
+                  onStartFreeChat={(pid: string, mid: string) => { closeFreePanel(); void switchNewThread(undefined, pid, mid); }}
+                  onDone={closeFreePanel}
+                />
+                <div className="flex justify-end">
+                  <button type="button" onClick={() => setFreePanel({ open: true, step: 'list', msg: '' })} className="border-border text-foreground hover:bg-muted h-8 rounded-md border bg-transparent px-3 text-xs transition-colors">返回</button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 flex flex-col gap-3">
+                <CroliSettingsPanel onDone={closeFreePanel} />
+                <div className="flex justify-end">
+                  <button type="button" onClick={() => setFreePanel({ open: true, step: 'list', msg: '' })} className="border-border text-foreground hover:bg-muted h-8 rounded-md border bg-transparent px-3 text-xs transition-colors">返回</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
       <div className="grid h-dvh max-h-dvh grid-cols-[260px_1fr] bg-background text-foreground overflow-hidden">
         <div className="flex flex-col min-h-0 border-r bg-sidebar overflow-hidden">
-          <div className="p-2 pb-0">
+          <div className="p-2 pb-0 flex flex-col gap-2">
             <button
               onClick={() => switchNewThread()}
               className="flex w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-muted/30 px-3 py-1.5 text-sm transition-colors hover:bg-muted/60"
             >
               <span className="text-base leading-none">+</span> 新对话
+            </button>
+            <button
+              type="button"
+              data-ck="free-models-side"
+              onClick={() => openFreePanel('list')}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-border/60 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+            >
+              获取免费模型
             </button>
           </div>
           <div className="flex-1 overflow-y-auto p-2">

@@ -73,3 +73,4 @@ npm-install.log
 test/session/*.tmp
 src/ui/cuko/built.html
 src/ui/cuko/built.css
+cuko-api-provider-capy-data/ 

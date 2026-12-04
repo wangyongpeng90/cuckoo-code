@@ -5,7 +5,16 @@
  * 只带 Bearer 不够，必须带 x-capy-client-* 系列头，其中 ads-models 才是免费模型的放行开关。
  */
 
+import { glog } from './log.js';
+
 export const API_ORIGIN = 'https://api.capy.ai';
+
+let transport: ((url: string, init: any) => Promise<any>) | null = null;
+
+/** 上层可以把出站请求换成走代理 session 的实现；网关本身不依赖 Electron。 */
+export function setHttpTransport(fn: ((url: string, init: any) => Promise<any>) | null): void {
+  transport = fn;
+}
 export const APP_BASE = '/app';
 export const WEB_ORIGIN = 'https://capy.ai';
 export const CLIENT_FEATURES = ['message-edit', 'visual', 'ads-models'];
@@ -68,12 +77,17 @@ export class CapyClient {
   }
 
   async request(method: string, path: string, body?: unknown): Promise<any> {
+    const t0 = Date.now();
+    glog('http', '-> ' + method + ' ' + path);
     const token = await this.getToken();
     const init: any = { method, headers: buildHeaders(token, this.headerOptions), signal: AbortSignal.timeout(30000) };
     if (body !== undefined) init.body = JSON.stringify(body);
-    const res = await fetch(this.origin + APP_BASE + path, init);
+    const doFetch = transport ?? fetch;
+    const res = await doFetch(this.origin + APP_BASE + path, init);
     const text = await res.text();
+    glog('http', '<- ' + res.status + ' ' + method + ' ' + path + ' ' + (Date.now() - t0) + 'ms ' + text.length + 'B');
     if (!res.ok) {
+      glog('http', '失败正文 ' + text.slice(0, 400));
       const err: any = new Error(method + ' ' + path + ' -> HTTP ' + res.status + ': ' + text.slice(0, 300));
       err.status = res.status;
       err.body = text;

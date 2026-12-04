@@ -48,5 +48,6 @@
 | 261130-sweep-cuko-attachments | feature | [清理孤儿附件（删会话即删目录，启动清残渣）](./261130-sweep-cuko-attachments.md) | review | feat/261130-sweep-cuko-attachments | 2026-11-30 |
 | 261201-m7x2qd-cuko-cli-provider | feature | [cuko 命令行：供应商一键把 Provider 配置推进 Cuckoo](./261201-m7x2qd-cuko-cli-provider.md) | doing | feat/261201-m7x2qd-cuko-cli-provider | 2026-12-01 |
 | 261202-cedcea | feature | [内置模型网关：Capy 与 croli 直连](./261202-cedcea-builtin-model-gateway.md) | doing | feat/261202-cedcea-builtin-model-gateway | 2026-12-02 |
+| 261202-k7m2qd | fix | [免费模型面板解耦 + 网关端口自动避让](./261202-k7m2qd-free-panel-gateway-port.md) | in_progress | fix/261202-k7m2qd-free-panel-gateway-port | 2026-12-02 |
 
-共 43 个需求。
+共 44 个需求。
