@@ -137,7 +137,7 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
     sentModel = String(p?.model ?? '');
     sentEffort = String(p?.reasoning_effort ?? '');
   } catch { /* 不是 JSON 就算了 */ }
-  glog('ccapi', '请求 账号=' + account.alias + ' 模型=' + (sentModel || '-') + ' 思考=' + (sentEffort || '未带'));
+  glog('ccapi', '请求 ' + rest + ' 账号=' + account.alias + ' 模型=' + (sentModel || '-') + ' 思考=' + (sentEffort || '未带'));
 
   const accept = String(req.headers.accept ?? 'application/json');
   const contentType = String(req.headers['content-type'] ?? 'application/json');
@@ -168,6 +168,6 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
     }
     res.write(buf);
   }
-  glog('ccapi', '响应 模型=' + (sentModel || '-') + ' 状态=' + upstream.status + ' 思考内容=' + (sawReasoning ? '有' : '无'));
+  glog('ccapi', '响应 ' + rest + ' 模型=' + (sentModel || '-') + ' 状态=' + upstream.status + ' 思考内容=' + (sawReasoning ? '有' : '无'));
   res.end();
 }
