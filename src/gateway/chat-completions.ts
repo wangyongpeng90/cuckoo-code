@@ -135,7 +135,8 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
   try {
     const p: any = JSON.parse(outBody.toString('utf8') || '{}');
     sentModel = String(p?.model ?? '');
-    sentEffort = String(p?.reasoning_effort ?? '');
+    const budget = p?.thinking && typeof p.thinking === 'object' ? p.thinking.budget_tokens : undefined;
+    sentEffort = String(p?.reasoning_effort ?? '') || (budget ? 'budget=' + String(budget) : '');
   } catch { /* 不是 JSON 就算了 */ }
   glog('ccapi', '请求 ' + rest + ' 账号=' + account.alias + ' 模型=' + (sentModel || '-') + ' 思考=' + (sentEffort || '未带'));
 
@@ -163,7 +164,7 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
     const buf = Buffer.from(chunk.value);
     if (!sawReasoning) {
       const probe = tail + buf.toString('utf8');
-      if (probe.includes('reasoning_content')) sawReasoning = true;
+      if (probe.includes('reasoning_content') || probe.includes('thinking_delta')) sawReasoning = true;
       tail = probe.slice(-120);
     }
     res.write(buf);
