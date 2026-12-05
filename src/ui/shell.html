@@ -30568,11 +30568,21 @@ body {
           onClick: () => onChange({ ...provider, reasoningField: "reasoning_effort", disableReasoningParams: DEEPSEEK_DISABLE_PARAMS })
         }, "\u586B\u5165 DeepSeek \u63A8\u8350\u914D\u7F6E")
       ),
-      anthropic ? (0, import_react9.createElement)(
-        "div",
-        { style: { marginBottom: "12px", fontSize: "12px", lineHeight: 1.6, color: "var(--ck-text-2)" } },
-        "\u601D\u8003\u5F3A\u5EA6\u6765\u81EA\u6A21\u578B\u8BBE\u7F6E\u91CC\u7684\u300CAPI \u53C2\u6570\u503C\u300D\uFF0C\u5728 Anthropic \u534F\u8BAE\u4E0B\u5B83\u5C31\u662F thinking.budget_tokens\uFF08\u4F8B\u5982 8192\uFF09\uFF1B\u9009 off \u65F6\u4E0D\u53D1 thinking \u5B57\u6BB5\u3002"
-      ) : [
+      anthropic ? [
+        (0, import_react9.createElement)(
+          "div",
+          { key: "anthropic-disable", style: { marginBottom: "12px" } },
+          fieldLabel("\u5173\u95ED\u601D\u8003\u53C2\u6570\uFF08JSON\uFF09"),
+          area("disableReasoningParams", '{"thinking":{"type":"disabled"}}'),
+          errLine(jsonError(provider.disableReasoningParams)),
+          fieldHint('\u7559\u7A7A = \u9009 off \u65F6\u4E0D\u53D1 thinking\uFF08\u5B98\u65B9 Anthropic\uFF09\uFF1BDeepSeek \u517C\u5BB9\u7AEF\u70B9\u9ED8\u8BA4\u5F00\u601D\u8003\uFF0C\u8981\u5173\u95ED\u8BF7\u586B {"thinking":{"type":"disabled"}}')
+        ),
+        (0, import_react9.createElement)(
+          "div",
+          { key: "anthropic-hint", style: { marginBottom: "12px", fontSize: "12px", lineHeight: 1.6, color: "var(--ck-text-2)" } },
+          '\u601D\u8003\u5F3A\u5EA6\u6765\u81EA\u6A21\u578B\u8BBE\u7F6E\u91CC\u7684\u300CAPI \u53C2\u6570\u503C\u300D\uFF0C\u5728 Anthropic \u534F\u8BAE\u4E0B\u5B83\u5C31\u662F thinking.budget_tokens\uFF08\u4F8B\u5982 8192\uFF09\uFF1BDeepSeek \u8FD9\u7C7B\u7528 output_config.effort \u7684\u7AEF\u70B9\uFF0C\u53EF\u5728\u989D\u5916\u8BF7\u6C42\u53C2\u6570\u91CC\u586B {"output_config":{"effort":"high"}}\u3002'
+        )
+      ] : [
         (0, import_react9.createElement)(
           "div",
           { key: "reasoning-field", style: { marginBottom: "12px" } },
@@ -31036,7 +31046,7 @@ body {
             setProtocolGuess(null);
             setProtocolProbed(false);
           } }),
-          (0, import_react9.createElement)("div", { style: { marginTop: "6px", fontSize: "12px", color: "var(--ck-text-2)" } }, "\u53EA\u586B\u6839\u5730\u5740\uFF0C\u4E0D\u8981\u5E26 /messages\u3001/chat/completions \u7B49\u7AEF\u70B9\u8DEF\u5F84\uFF1B\u7ED3\u5C3E\u6709\u6CA1\u6709 /v1 \u90FD\u884C\u3002"),
+          (0, import_react9.createElement)("div", { style: { marginTop: "6px", fontSize: "12px", color: "var(--ck-text-2)" } }, "\u53EA\u586B\u6839\u5730\u5740\uFF0C\u4E0D\u8981\u5E26 /messages\u3001/chat/completions \u7B49\u7AEF\u70B9\u8DEF\u5F84\uFF1B\u7ED3\u5C3E\u6709\u6CA1\u6709 /v1 \u90FD\u884C\u3002Anthropic \u517C\u5BB9\u7AEF\u70B9\u793A\u4F8B\uFF1A\u5B98\u65B9 https://api.anthropic.com\u3001DeepSeek https://api.deepseek.com/anthropic\u3002"),
           /\/chat\/completions|\/messages\/?$/i.test(String(editProvider.baseUrl || "")) ? (0, import_react9.createElement)("div", { style: { marginTop: "4px", fontSize: "12px", color: "var(--ck-danger)" } }, "\u5730\u5740\u91CC\u5305\u542B\u4E86\u63A5\u53E3\u7AEF\u70B9\uFF0C\u8BF7\u53BB\u6389\u7ED3\u5C3E\u7684 /messages \u6216 /chat/completions\u3002") : null
         ),
         (0, import_react9.createElement)(

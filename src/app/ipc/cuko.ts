@@ -17,7 +17,7 @@ import { nowLocalIso } from '../../infra/time.js';
 import { splitPromptByH1 } from '../cuko-run-protocol.js';
 import { attachmentsRoot, readAttachmentBase64, removeSessionAttachments } from '../cuko-attachments.js';
 import { normalizeProtocol, joinApiUrl, parseJsonObjectParam, parseModelList, guessProtocolFromModelList, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
-import { anthropicUrl, buildAnthropicListHeaders, builtinAnthropicMeta, normalizeAuthMode, parseAnthropicModelList } from '../cuko-anthropic.js';
+import { anthropicModelsFallbackUrl, anthropicUrl, buildAnthropicListHeaders, builtinAnthropicMeta, normalizeAuthMode, parseAnthropicModelList } from '../cuko-anthropic.js';
 import type { AnthropicAuthMode } from '../cuko-anthropic.js';
 import type { CukoProtocol } from '../cuko-openai.js';
 import type { ProtocolGuess } from '../cuko-openai.js';
@@ -97,14 +97,29 @@ async function requestModelList(baseUrl: string, apiKey: string | null, protocol
   const httpGet = createElectronHttpGet();
   if (protocol === 'anthropic') {
     const headers = buildAnthropicListHeaders(String(apiKey || ''), authMode);
-    const res = await httpGet({ url: anthropicUrl(baseUrl, '/models'), headers });
-    if (res.status !== 200) throw new Error('HTTP ' + res.status);
-    const text = res.body ? res.body.toString('utf-8') : '';
+    const readJson = async (url: string): Promise<any> => {
+      const res = await httpGet({ url, headers });
+      if (res.status !== 200) throw new Error('HTTP ' + res.status);
+      const text = res.body ? res.body.toString('utf-8') : '';
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error('返回的不是 JSON');
+      }
+    };
     let json: any;
     try {
-      json = JSON.parse(text);
-    } catch {
-      throw new Error('返回的不是 JSON');
+      json = await readJson(anthropicUrl(baseUrl, '/models'));
+    } catch (err: any) {
+      // DeepSeek 等兼容端点：模型列表在站点根 /models，不在 /anthropic/v1/models
+      const fallback = anthropicModelsFallbackUrl(baseUrl);
+      if (!fallback) throw err;
+      try {
+        json = await readJson(fallback);
+      } catch {
+        throw err;
+      }
+      return { listed: parseModelList(json), protocolGuess: null };
     }
     const listed: ListedModel[] = parseAnthropicModelList(json).map((m) => {
       const builtin = builtinAnthropicMeta(m.id);

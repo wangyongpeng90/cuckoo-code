@@ -1584,20 +1584,24 @@ interface AnthropicRequestOptions {
   imagesAllowed?: boolean;
   meta: ModelMeta | null;
   effort: string | null;
+  /** 选 off 时合并进请求体（DeepSeek 要显式 thinking.disabled） */
+  disableParams: Record<string, any> | null;
 }
 
 /** 每轮请求前从库里读：额外参数、模型设置、会话思考档位 */
 function loadAnthropicRequestOptions(run: CukoRun): AnthropicRequestOptions {
-  const out: AnthropicRequestOptions = { extraParams: null, maxTokens: null, meta: null, effort: null };
+  const out: AnthropicRequestOptions = { extraParams: null, maxTokens: null, meta: null, effort: null, disableParams: null };
   const db = getDb();
   if (!db) return out;
   try {
     const session = db.prepare('SELECT provider_id, reasoning_effort FROM cuko_sessions WHERE id = ?').get(run.sessionId) as any;
     const providerId = session?.provider_id || '';
-    const provider = db.prepare('SELECT extra_params FROM cuko_providers WHERE id = ?').get(providerId) as any;
+    const provider = db.prepare('SELECT extra_params, disable_reasoning_params FROM cuko_providers WHERE id = ?').get(providerId) as any;
     const model = db.prepare('SELECT api_meta, user_meta FROM cuko_models WHERE provider_id = ? AND model_id = ?').get(providerId, run.modelId) as any;
     const extra = parseJsonObjectParam(String(provider?.extra_params || ''));
     if (extra.ok) out.extraParams = extra.value;
+    const disable = parseJsonObjectParam(String(provider?.disable_reasoning_params || ''));
+    if (disable.ok) out.disableParams = disable.value;
     out.meta = effectiveModelMeta(parseMetaJson(model?.api_meta), parseMetaJson(model?.user_meta));
     out.effort = session?.reasoning_effort || null;
     const modalities = (out.meta as any)?.inputModalities;
@@ -1762,6 +1766,7 @@ async function streamAnthropicRound(run: CukoRun): Promise<RoundResult> {
       maxTokens: thinking ? thinking.maxTokens : maxTokens,
       extraParams: opts.extraParams,
       thinking,
+      disableThinkingParams: opts.disableParams,
     });
     const input = messages.map((m) => ({
       type: m.role,

@@ -57,8 +57,16 @@ function OpenAiParams({ provider, onChange }: { provider: any; onChange: (p: any
           }, '填入 DeepSeek 推荐配置'),
     ),
     anthropic
-      ? createElement('div', { style: { marginBottom: '12px', fontSize: '12px', lineHeight: 1.6, color: 'var(--ck-text-2)' } },
-          '思考强度来自模型设置里的「API 参数值」，在 Anthropic 协议下它就是 thinking.budget_tokens（例如 8192）；选 off 时不发 thinking 字段。')
+      ? [
+          createElement('div', { key: 'anthropic-disable', style: { marginBottom: '12px' } },
+            fieldLabel('关闭思考参数（JSON）'),
+            area('disableReasoningParams', '{"thinking":{"type":"disabled"}}'),
+            errLine(jsonError(provider.disableReasoningParams)),
+            fieldHint('留空 = 选 off 时不发 thinking（官方 Anthropic）；DeepSeek 兼容端点默认开思考，要关闭请填 {"thinking":{"type":"disabled"}}'),
+          ),
+          createElement('div', { key: 'anthropic-hint', style: { marginBottom: '12px', fontSize: '12px', lineHeight: 1.6, color: 'var(--ck-text-2)' } },
+            '思考强度来自模型设置里的「API 参数值」，在 Anthropic 协议下它就是 thinking.budget_tokens（例如 8192）；DeepSeek 这类用 output_config.effort 的端点，可在额外请求参数里填 {"output_config":{"effort":"high"}}。'),
+        ]
       : [
           createElement('div', { key: 'reasoning-field', style: { marginBottom: '12px' } },
             fieldLabel('推理强度字段名'),
@@ -468,7 +476,7 @@ export function CukoSettings() {
       createElement('div', { style: { marginBottom: '16px' } },
         createElement('div', { style: { fontSize: '13px', marginBottom: '8px', color: 'var(--ck-text)' } }, 'API 根地址'),
         createElement('input', { className: 'ck-set-input', style: { width: '100%', boxSizing: 'border-box' as const }, placeholder: editProvider.protocol === 'anthropic' ? 'https://api.anthropic.com' : editProvider.protocol === 'openai' ? 'https://api.deepseek.com/v1' : 'http://127.0.0.1:3000', value: editProvider.baseUrl, onChange: (e: any) => { setEditProvider({ ...editProvider, baseUrl: e.target.value }); setProtocolGuess(null); setProtocolProbed(false); } }),
-        createElement('div', { style: { marginTop: '6px', fontSize: '12px', color: 'var(--ck-text-2)' } }, '只填根地址，不要带 /messages、/chat/completions 等端点路径；结尾有没有 /v1 都行。'),
+        createElement('div', { style: { marginTop: '6px', fontSize: '12px', color: 'var(--ck-text-2)' } }, '只填根地址，不要带 /messages、/chat/completions 等端点路径；结尾有没有 /v1 都行。Anthropic 兼容端点示例：官方 https://api.anthropic.com、DeepSeek https://api.deepseek.com/anthropic。'),
         /\/chat\/completions|\/messages\/?$/i.test(String(editProvider.baseUrl || ''))
           ? createElement('div', { style: { marginTop: '4px', fontSize: '12px', color: 'var(--ck-danger)' } }, '地址里包含了接口端点，请去掉结尾的 /messages 或 /chat/completions。')
           : null,

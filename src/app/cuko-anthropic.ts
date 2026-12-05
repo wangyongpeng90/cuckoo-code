@@ -181,6 +181,8 @@ export interface AnthropicBodyOptions {
   maxTokens: number;
   extraParams?: Record<string, any> | null;
   thinking?: { budgetTokens: number } | null;
+  /** 选 off 时合并进请求体（DeepSeek 等兼容端点要显式 thinking.disabled 才能关思考） */
+  disableThinkingParams?: Record<string, any> | null;
 }
 
 function isPlainObject(value: unknown): boolean {
@@ -206,6 +208,10 @@ export function buildAnthropicBody(options: AnthropicBodyOptions): Record<string
   body.stream = true;
   if (options.thinking && options.thinking.budgetTokens > 0) {
     body.thinking = { type: 'enabled', budget_tokens: options.thinking.budgetTokens };
+  } else if (isPlainObject(options.disableThinkingParams)) {
+    // 显式关闭：允许覆盖保留字段（用户自己填的 thinking.disabled 等）
+    const disable = options.disableThinkingParams as Record<string, any>;
+    for (const key of Object.keys(disable)) body[key] = disable[key];
   }
   return body;
 }
@@ -467,6 +473,20 @@ export interface AnthropicListedModel {
 
 function positiveInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+}
+
+/**
+ * 兼容端点的模型列表兜底地址：DeepSeek 的 Anthropic 基址是 /anthropic，
+ * 但模型列表在站点根 /models，不在 /anthropic/v1/models。
+ */
+export function anthropicModelsFallbackUrl(baseUrl: string): string | null {
+  try {
+    const url = new URL(String(baseUrl ?? '').trim());
+    if (!url.pathname || url.pathname === '/') return null;
+    return url.origin + '/models';
+  } catch {
+    return null;
+  }
 }
 
 /** GET /v1/models 的返回：data[].id + display_name（不同中转字段名不一样，都认） */

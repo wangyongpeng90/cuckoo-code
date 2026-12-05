@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ANTHROPIC_VERSION,
+  anthropicModelsFallbackUrl,
   anthropicUrl,
   apiRootOf,
   applyCacheControl,
@@ -30,6 +31,13 @@ describe('apiRootOf / anthropicUrl', () => {
     expect(apiRootOf('https://api.anthropic.com/')).toBe('https://api.anthropic.com/v1');
     expect(apiRootOf('https://gw.example.com/v1')).toBe('https://gw.example.com/v1');
     expect(apiRootOf('https://gw.example.com/v1/')).toBe('https://gw.example.com/v1');
+  });
+
+  it('兼容端点的模型列表兜底地址', () => {
+    expect(anthropicModelsFallbackUrl('https://api.deepseek.com/anthropic')).toBe('https://api.deepseek.com/models');
+    expect(anthropicModelsFallbackUrl('https://api.deepseek.com/anthropic/v1')).toBe('https://api.deepseek.com/models');
+    expect(anthropicModelsFallbackUrl('https://api.anthropic.com')).toBeNull();
+    expect(anthropicModelsFallbackUrl('not a url')).toBeNull();
   });
 
   it('端点只拼一次 /v1', () => {
@@ -155,6 +163,10 @@ describe('请求体', () => {
 
     const off = buildAnthropicBody({ model: 'm', messages: [], maxTokens: 10, thinking: null });
     expect(off.thinking).toBeUndefined();
+
+    // DeepSeek：选 off 时合并显式关闭参数
+    const deepseekOff = buildAnthropicBody({ model: 'm', messages: [], maxTokens: 10, thinking: null, disableThinkingParams: { thinking: { type: 'disabled' } } });
+    expect(deepseekOff.thinking).toEqual({ type: 'disabled' });
   });
 
   it('max_tokens 三级兜底', () => {
