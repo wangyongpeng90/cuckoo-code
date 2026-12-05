@@ -53,6 +53,20 @@ import {
 } from './cuko-openai.js';
 import { prepareSentAttachments, resolveAttachmentFsPath } from './cuko-attachments.js';
 import type { CukoProtocol, ToolRunItem, ModelMeta, ReasoningRequest } from './cuko-openai.js';
+import {
+  ANTHROPIC_MESSAGES_ENDPOINT,
+  anthropicThinkingOf,
+  anthropicUrl,
+  applyCacheControl,
+  buildAnthropicBody,
+  buildAnthropicHeaders,
+  buildAnthropicMessages,
+  classifyAnthropicFailure,
+  createAnthropicStreamParser,
+  normalizeAuthMode,
+  resolveAnthropicMaxTokens,
+} from './cuko-anthropic.js';
+import type { AnthropicAuthMode, AnthropicFailure } from './cuko-anthropic.js';
 // [261123-q4h7tn-cuko-openai] 密钥在库里是密文，发请求前先解密；永不出主进程
 import { decryptSecret } from './secrets.js';
 // [261126-q7mxk2-cuko-message-queue] 主进程消息队列（插话 / 排队）
@@ -104,6 +118,13 @@ interface CukoRun extends CukoRunSnapshot {
   windowId: number | null;
   /** [261123-q4h7tn-cuko-openai] 协议（未设置视为 cuko） */
   protocol?: CukoProtocol;
+  /** [261205-r3qb6b-cuko-anthropic] Anthropic 认证方式（默认两者都发） */
+  authMode?: AnthropicAuthMode;
+}
+
+/** [261205-r3qb6b-cuko-anthropic] 需要每轮重放历史的协议（OpenAI / Anthropic）：sent_text 与工具卡片原文都按这套规则，后端判断不要只认 'openai' */
+function isReplayProtocol(protocol: CukoProtocol | undefined): boolean {
+  return protocol === 'openai' || protocol === 'anthropic';
 }
 
 /** 当前正在运行的会话（sessionId → run） */
@@ -120,7 +141,7 @@ export interface CukoRequestLogEntry {
   /** 请求体里的 type（Cuko：user / tool / compress；OpenAI 协议为 openai 或「第 N 次重试」） */
   type?: string;
   /** [261123-q4h7tn-cuko-openai] 请求所用协议 */
-  protocol?: 'cuko' | 'openai';
+  protocol?: CukoProtocol;
   /** 第几次尝试（从 1 开始）与最多尝试次数；只有 OpenAI 协议会自动重试 */
   attempt?: number;
   maxAttempts?: number;
@@ -196,9 +217,9 @@ function pushRequestLog(entry: Omit<CukoRequestLogEntry, 'id' | 'ts' | 'status' 
   }));
   let inputNewCount: number | undefined;
   let inputNewChars: number | undefined;
-  if (rest.protocol === 'openai') {
+  if (isReplayProtocol(rest.protocol)) {
     // requestLogs 最新在前：找同会话最近一轮的第一次尝试
-    const prev = requestLogs.find((item) => item.sessionId === rest.sessionId && item.protocol === 'openai' && (item.attempt ?? 1) === 1);
+    const prev = requestLogs.find((item) => item.sessionId === rest.sessionId && isReplayProtocol(item.protocol) && (item.attempt ?? 1) === 1);
     if ((rest.attempt ?? 1) > 1) {
       inputNewCount = prev?.inputNewCount;
       inputNewChars = prev?.inputNewChars;
@@ -743,7 +764,9 @@ async function runLoop(run: CukoRun, initialContent?: string): Promise<void> {
       // [261123-q4h7tn-cuko-openai] 按协议分流：OpenAI 每轮从库里重放原文，Cuko 只发增量
       const round = run.protocol === 'openai'
         ? await streamOpenAiRound(run)
-        : await streamRound(run, currentInput, run.providerSessionId, requestType);
+        : run.protocol === 'anthropic'
+          ? await streamAnthropicRound(run)
+          : await streamRound(run, currentInput, run.providerSessionId, requestType);
 
       insertMessage({
         id: assistantId,
@@ -753,7 +776,7 @@ async function runLoop(run: CukoRun, initialContent?: string): Promise<void> {
         think: round.think,
         usage: round.usage,
         // [261123-q4h7tn-cuko-openai] OpenAI 协议：出错 / 断开 / 停止无输出的回复标 none（不进历史，切模型补齐时也不再处理）
-        sentRole: run.protocol === 'openai' ? (round.sentText ? 'assistant' : 'none') : null,
+        sentRole: isReplayProtocol(run.protocol) ? (round.sentText ? 'assistant' : 'none') : null,
         sentText: round.sentText || null,
       });
       emit({
@@ -814,8 +837,8 @@ function takeSteerInput(run: CukoRun): CukoRunInputPart[] {
     if (!text.trim()) continue;
     const id = randomUUID();
     const content = storedUserText(text);
-    const openai = run.protocol === 'openai';
-    insertMessage({ id, sessionId: run.sessionId, role: 'user', content, sentRole: openai ? 'user' : null, sentText: openai ? text : null });
+    const replay = isReplayProtocol(run.protocol);
+    insertMessage({ id, sessionId: run.sessionId, role: 'user', content, sentRole: replay ? 'user' : null, sentText: replay ? text : null });
     emit({ type: 'user-message', sessionId: run.sessionId, messageId: id, content, source: 'steer' });
     parts.push({ type: 'text', text });
   }
@@ -941,7 +964,7 @@ export async function startCukoRun(params: StartRunParams): Promise<{ success: b
   // [261127-w3pd8n-cuko-default-workspace] 没绑定工作区就用默认目录，保证第一条消息带系统提示词
   const projectDir = ensureSessionProjectDir(db, session);
   let firstInput: CukoRunInputPart[] = input;
-  if (protocol === 'openai') {
+  if (isReplayProtocol(protocol)) {
     // [261123-q4h7tn-cuko-openai] 用户消息由主进程落库并固定原文（第一条拼上系统提示词）
     const prep = prepareOpenAiUserTurn(sessionId, projectDir, params.userMessage);
     if (!prep.ok) return { success: false, error: prep.error };
@@ -973,6 +996,7 @@ export async function startCukoRun(params: StartRunParams): Promise<{ success: b
     projectDir,
     baseUrl: provider.base_url,
     apiKey: providerApiKey,
+    authMode: normalizeAuthMode(provider.auth_mode),
     modelId: session.model_id,
     initialInput: firstInput,
     protocol,
@@ -1073,6 +1097,7 @@ export async function continueAfterSwitch(params: ContinueAfterSwitchParams): Pr
     projectDir: ensureSessionProjectDir(db, session),
     baseUrl: provider.base_url,
     apiKey: providerApiKey,
+    authMode: normalizeAuthMode(provider.auth_mode),
     modelId: session.model_id,
     initialInput: [],
     windowId: typeof params.windowId === 'number' ? params.windowId : null,
@@ -1138,7 +1163,8 @@ export async function switchModelWithHistory(params: SwitchModelParams): Promise
   if (!session) return { success: false, error: '会话不存在' };
   if (!provider || !provider.base_url) return { success: false, error: 'Provider 不存在' };
   // [261123-q4h7tn-cuko-openai] 目标是 OpenAI 协议：历史本来就在本地，不发 compress，直接改绑定并补齐原文
-  if (normalizeProtocol(provider.protocol) === 'openai') return switchToOpenAiModel(db, session, providerId, modelId);
+  const nextProtocol = normalizeProtocol(provider.protocol);
+  if (nextProtocol === 'openai' || nextProtocol === 'anthropic') return switchToOpenAiModel(db, session, providerId, modelId);
 
   const history = Array.isArray(params.history)
     ? params.history.filter((p) => p && p.type === 'text' && typeof p.text === 'string' && p.text.trim())
@@ -1308,7 +1334,7 @@ function truncateToolOutput(text: string): string {
 
 /** 工具卡片的原文（仅 OpenAI 协议）：回复语 + 每个脚本「标题 + 结果」；被停止没跑的脚本标为未执行 */
 function toolSentFields(run: CukoRun, results: ToolExecResult[], total: number): { sentRole?: string; sentText?: string } {
-  if (run.protocol !== 'openai') return {};
+  if (!isReplayProtocol(run.protocol)) return {};
   const items: ToolRunItem[] = [];
   for (let i = 0; i < total; i++) {
     const r = results[i];
@@ -1548,6 +1574,257 @@ async function openAiAttempt(run: CukoRun, url: string, headers: Record<string, 
     streamError: res.error,
     errorText: errorText || res.error,
   };
+}
+
+// ================= [261205-r3qb6b-cuko-anthropic] Anthropic Messages 协议 =================
+
+interface AnthropicRequestOptions {
+  extraParams: Record<string, any> | null;
+  maxTokens: number | null;
+  imagesAllowed?: boolean;
+  meta: ModelMeta | null;
+  effort: string | null;
+  /** 选 off 时合并进请求体（DeepSeek 要显式 thinking.disabled） */
+  disableParams: Record<string, any> | null;
+}
+
+/** [261205-r3qb6b-cuko-anthropic] 每轮请求前从库里读：额外参数、关闭思考参数、模型设置、会话思考档位 */
+function loadAnthropicRequestOptions(run: CukoRun): AnthropicRequestOptions {
+  const out: AnthropicRequestOptions = { extraParams: null, maxTokens: null, meta: null, effort: null, disableParams: null };
+  const db = getDb();
+  if (!db) return out;
+  try {
+    const session = db.prepare('SELECT provider_id, reasoning_effort FROM cuko_sessions WHERE id = ?').get(run.sessionId) as any;
+    const providerId = session?.provider_id || '';
+    const provider = db.prepare('SELECT extra_params, disable_reasoning_params FROM cuko_providers WHERE id = ?').get(providerId) as any;
+    const model = db.prepare('SELECT api_meta, user_meta FROM cuko_models WHERE provider_id = ? AND model_id = ?').get(providerId, run.modelId) as any;
+    const extra = parseJsonObjectParam(String(provider?.extra_params || ''));
+    if (extra.ok) out.extraParams = extra.value;
+    const disable = parseJsonObjectParam(String(provider?.disable_reasoning_params || ''));
+    if (disable.ok) out.disableParams = disable.value;
+    out.meta = effectiveModelMeta(parseMetaJson(model?.api_meta), parseMetaJson(model?.user_meta));
+    out.effort = session?.reasoning_effort || null;
+    const modalities = (out.meta as any)?.inputModalities;
+    if (Array.isArray(modalities)) out.imagesAllowed = modalities.includes('image');
+    if (typeof out.meta?.maxTokens === 'number' && out.meta.maxTokens > 0) out.maxTokens = out.meta.maxTokens;
+  } catch (err: any) {
+    console.error('[Cuko] 读取 Anthropic 请求参数失败:', err?.message || err);
+  }
+  return out;
+}
+
+interface AnthropicAttempt {
+  content: string;
+  think: string;
+  usage?: any;
+  sawDone: boolean;
+  aborted: boolean;
+  httpStatus?: number;
+  networkError: boolean;
+  streamError?: string;
+  errorType?: string;
+  errorText?: string;
+  retryAfter?: string | null;
+  requestId?: string;
+}
+
+/** [261205-r3qb6b-cuko-anthropic] 从 Anthropic 的 HTTP 错误体里读出 type / message（错误分类靠它区分 AUTH / RATE_LIMIT 等） */
+function parseAnthropicErrorBody(text: string): { type?: string; message?: string } {
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    const error = parsed && typeof parsed === 'object' ? (parsed as any).error : undefined;
+    if (error && typeof error === 'object') {
+      return {
+        ...(typeof error.type === 'string' ? { type: error.type } : {}),
+        ...(typeof error.message === 'string' ? { message: error.message } : {}),
+      };
+    }
+  } catch { /* 不是 JSON，交给原文 */ }
+  return {};
+}
+
+/** [261205-r3qb6b-cuko-anthropic] 一次 Messages 请求（流式）；每次尝试都记一条请求日志，重试时请求体必须逐字节相同（前缀缓存） */
+async function anthropicAttempt(
+  run: CukoRun,
+  url: string,
+  headers: Record<string, string>,
+  bodyText: string,
+  logInput: any[],
+  attempt: number,
+  requestParams?: Record<string, any>,
+): Promise<AnthropicAttempt> {
+  const parser = createAnthropicStreamParser((delta, thinkDelta) => {
+    run.content += delta;
+    run.think += thinkDelta;
+    emit({ type: 'delta', sessionId: run.sessionId, assistantId: run.assistantId, delta, thinkDelta });
+  });
+  const startedAt = Date.now();
+  const logId = pushRequestLog({
+    kind: 'run',
+    sessionId: run.sessionId,
+    model: run.modelId,
+    url,
+    type: attempt > 0 ? 'anthropic（第 ' + attempt + ' 次重试）' : 'anthropic',
+    protocol: 'anthropic',
+    attempt: attempt + 1,
+    maxAttempts: MAX_RETRIES + 1,
+    requestParams,
+    input: logInput,
+  });
+  let httpStatus: number | undefined;
+  let networkError = false;
+  let aborted = false;
+  let errorText: string | undefined;
+  let errorType: string | undefined;
+  let retryAfter: string | null = null;
+  let requestId: string | undefined;
+  try {
+    const response = await fetch(url, { method: 'POST', headers, body: tapRequestRaw(logId, headers, bodyText), signal: run.abort.signal });
+    httpStatus = response.status;
+    retryAfter = response.headers.get('retry-after');
+    requestId = response.headers.get('request-id') || response.headers.get('x-request-id') || undefined;
+    finishRequestLog(logId, { httpStatus });
+    if (!response.ok || !response.body) {
+      let detail = '';
+      try {
+        detail = tapResponseRaw(logId, await response.text());
+      } catch { /* ignore */ }
+      const parsed = parseAnthropicErrorBody(detail);
+      if (parsed.type) errorType = parsed.type;
+      errorText = 'HTTP ' + response.status + (parsed.message ? ': ' + parsed.message : detail ? ': ' + detail.slice(0, 2000) : '');
+    } else {
+      const reader = response.body.getReader();
+      const textDecoder = new TextDecoder();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parser.push(tapResponseRaw(logId, textDecoder.decode(value, { stream: true })));
+      }
+      parser.push(tapResponseRaw(logId, textDecoder.decode()));
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || run.aborted) {
+      aborted = true;
+    } else {
+      networkError = true;
+      errorText = err?.message || '网络错误';
+    }
+  }
+  if (run.aborted) aborted = true;
+  const res = parser.finish();
+  if (!errorType && res.errorType) errorType = res.errorType;
+  const failed = aborted || !!errorText || !!res.error || !res.sawDone;
+  finishRequestLog(logId, {
+    status: failed ? 'error' : 'ok',
+    error: aborted ? '已停止' : (errorText || res.error || (res.sawDone ? undefined : '连接中断，回复不完整')),
+    usage: res.usage,
+    durationMs: Date.now() - startedAt,
+  });
+  return {
+    content: res.content,
+    think: res.think,
+    usage: res.usage,
+    sawDone: res.sawDone,
+    aborted,
+    httpStatus,
+    networkError,
+    streamError: res.error,
+    errorType,
+    errorText: errorText || res.error,
+    retryAfter,
+    requestId,
+  };
+}
+
+/**
+ * [261205-r3qb6b-cuko-anthropic] Anthropic 协议的一轮：按 rowid 顺序重放原文 → 打缓存断点 → 请求 → 解析；
+ * 网络 / 断开 / 429 / 5xx / 529 原样重发，最多 MAX_RETRIES 次，尊重 retry-after。
+ */
+async function streamAnthropicRound(run: CukoRun): Promise<RoundResult> {
+  const db = getDb();
+  let rows: any[] = [];
+  try {
+    rows = db ? (db.prepare('SELECT sent_role, sent_text, sent_attachments FROM cuko_messages WHERE session_id = ? ORDER BY rowid ASC').all(run.sessionId) as any[]) : [];
+  } catch (err: any) {
+    const error = '读取历史失败：' + (err?.message || String(err));
+    return { content: '⚠️ ' + error, think: '', sawDone: false, aborted: false, error };
+  }
+  const opts = loadAnthropicRequestOptions(run);
+  const buildPayload = (allowImages: boolean | undefined) => {
+    const raw = buildAnthropicMessages(rows, {
+      resolveAbsPath: (rel) => resolveAttachmentFsPath(rel) || rel,
+      loadImageDataUrl: loadAttachmentDataUrl,
+      imagesAllowed: allowImages,
+    });
+    const messages = applyCacheControl(raw);
+    const maxTokens = resolveAnthropicMaxTokens(opts.maxTokens, opts.meta);
+    const thinking = anthropicThinkingOf(opts.meta, opts.effort, maxTokens);
+    const body = buildAnthropicBody({
+      model: run.modelId,
+      messages,
+      maxTokens: thinking ? thinking.maxTokens : maxTokens,
+      extraParams: opts.extraParams,
+      thinking,
+      disableThinkingParams: opts.disableParams,
+    });
+    const input = messages.map((m) => ({
+      type: m.role,
+      text: typeof m.content === 'string' ? m.content : m.content.map((p) => (p.type === 'text' ? p.text : '')).filter((s) => s !== '').join('\n\n'),
+      ...(typeof m.content === 'string' ? {} : { images: m.content.filter((p) => p.type === 'image').length }),
+    }));
+    return { messages, body, bodyText: JSON.stringify(body), logInput: input, hasImages: input.some((x: any) => x.images > 0) };
+  };
+  let payload = buildPayload(opts.imagesAllowed);
+  if (payload.messages.length === 0) {
+    const error = '没有可发送的内容';
+    return { content: '⚠️ ' + error, think: '', sawDone: false, aborted: false, error };
+  }
+  const url = anthropicUrl(run.baseUrl, ANTHROPIC_MESSAGES_ENDPOINT);
+  const headers = buildAnthropicHeaders(run.apiKey, normalizeAuthMode(run.authMode));
+  let requestParams = requestParamsOf(payload.body, 'messages');
+
+  for (let attempt = 0; ; attempt++) {
+    run.content = '';
+    run.think = '';
+    run.usage = undefined;
+    const a = await anthropicAttempt(run, url, headers, payload.bodyText, payload.logInput, attempt, requestParams);
+    if (a.httpStatus === 400 && payload.hasImages && isImageRejection((a.errorText || '') + ' ' + (a.streamError || ''))) {
+      payload = buildPayload(false);
+      requestParams = requestParamsOf(payload.body, 'messages');
+      emit({ type: 'round-retry', sessionId: run.sessionId, assistantId: run.assistantId, attempt: attempt + 1, maxRetries: MAX_RETRIES, error: '该模型不接受图片，改用文件路径重试' });
+      continue;
+    }
+    if (a.aborted) {
+      return { content: a.content + '\n\n（已停止）', think: a.think, usage: a.usage, sawDone: false, aborted: true, sentText: assistantSentText(a.content) };
+    }
+    if (!a.errorText && !a.streamError && a.sawDone) {
+      return { content: a.content, think: a.think, usage: a.usage, sawDone: true, aborted: false, sentText: assistantSentText(a.content) };
+    }
+    const failure: AnthropicFailure = classifyAnthropicFailure({
+      status: a.httpStatus,
+      type: a.errorType,
+      message: a.streamError || a.errorText,
+      retryAfter: a.retryAfter,
+      requestId: a.requestId,
+    });
+    const retriable = a.networkError || failure.retry || (!a.sawDone && !a.errorText && !a.streamError) || (!a.sawDone && !a.httpStatus);
+    if (retriable && attempt < MAX_RETRIES) {
+      emit({ type: 'round-retry', sessionId: run.sessionId, assistantId: run.assistantId, attempt: attempt + 1, maxRetries: MAX_RETRIES, error: a.errorText || '连接中断，回复不完整' });
+      const wait = failure.retryAfterMs !== undefined ? Math.min(failure.retryAfterMs, 60000) : retryDelayMs(attempt + 1);
+      const waited = await sleepUnlessAborted(wait, run.abort.signal);
+      if (!waited) {
+        return { content: '（已停止）', think: '', sawDone: false, aborted: true, sentText: null };
+      }
+      continue;
+    }
+    let error = a.errorText || a.streamError || '连接中断，回复不完整';
+    if (failure.code === 'CONTEXT_WINDOW_EXCEEDED') error = '对话已超出模型上下文长度，请新开会话，或切换到上下文更长的模型（' + error + '）';
+    else if (failure.code === 'AUTH') error = '认证失败（' + error + '）';
+    else if (failure.code === 'QUOTA') error = '额度不足（' + error + '）';
+    if (retriable) error = '已重试 ' + MAX_RETRIES + ' 次仍失败：' + error;
+    return { content: '⚠️ ' + error, think: a.think, usage: a.usage, sawDone: false, aborted: false, error };
+  }
 }
 
 /**

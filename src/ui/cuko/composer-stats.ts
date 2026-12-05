@@ -127,9 +127,11 @@ export function effortLabel(id: string | null | undefined): string {
 
 export type ReasoningUnsupported = 'protocol' | 'model' | null;
 
-// 推理等级为什么不能选：不是 OpenAI 协议 → protocol；OpenAI 但模型没开推理档位 → model；能选 → null
+// [261205-r3qb6b-cuko-anthropic] 推理等级为什么不能选：不是重放协议（OpenAI / Anthropic）→ protocol；开了协议但模型没配档位 → model；能选 → null
 export function reasoningUnsupportedReason(protocol: string | null | undefined, meta: ReasoningMetaLike | null | undefined): ReasoningUnsupported {
-  if (String(protocol == null ? '' : protocol).trim().toLowerCase() !== 'openai') return 'protocol';
+  const p = String(protocol == null ? '' : protocol).trim().toLowerCase();
+  // [261205-r3qb6b-cuko-anthropic] Anthropic 也走档位（budget_tokens），不要只认 openai
+  if (p !== 'openai' && p !== 'anthropic') return 'protocol';
   return reasoningLevelsOf(meta).length > 0 ? null : 'model';
 }
 

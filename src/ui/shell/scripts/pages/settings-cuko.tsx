@@ -13,7 +13,8 @@ const PRESET_LEVELS = [
   { id: 'max', value: 'max' },
 ];
 // [261123-q4h7tn-cuko-openai] 协议显示名（只在已知非空时调用）
-const protocolLabel = (p: 'openai' | 'cuko' | null) => (p === 'openai' ? 'OpenAI Chat Completions' : 'Cuko API');
+const protocolLabel = (p: 'openai' | 'cuko' | 'anthropic' | null) =>
+  p === 'openai' ? 'OpenAI Chat Completions' : p === 'anthropic' ? 'Anthropic Messages API' : 'Cuko API';
 const linkBtnStyle = { background: 'none', border: 'none', color: 'var(--ck-text-2)', fontSize: '12px', cursor: 'pointer', padding: 0 };
 const fullInput = { width: '100%', boxSizing: 'border-box' as const };
 const fieldLabel = (text: string) => createElement('div', { style: { fontSize: '13px', marginBottom: '8px', color: 'var(--ck-text)' } }, text);
@@ -37,6 +38,7 @@ function toPositiveInt(text: any): number | undefined {
 }
 
 function OpenAiParams({ provider, onChange }: { provider: any; onChange: (p: any) => void }) {
+  const anthropic = provider.protocol === 'anthropic';
   const area = (key: string, placeholder: string) => createElement('textarea', {
     className: 'ck-set-textarea',
     style: { ...fullInput, minHeight: '64px', fontFamily: 'monospace', fontSize: '12px' },
@@ -46,28 +48,45 @@ function OpenAiParams({ provider, onChange }: { provider: any; onChange: (p: any
   });
   return createElement('div', { style: { marginBottom: '24px', padding: '16px', border: '1px solid var(--ck-border)', borderRadius: '8px', background: 'var(--ck-bg)' } },
     createElement('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' } },
-      createElement('div', { style: { fontSize: '13px', fontWeight: 500, color: 'var(--ck-text)' } }, 'OpenAI 请求参数'),
-      createElement('button', {
-        style: linkBtnStyle,
-        onClick: () => onChange({ ...provider, reasoningField: 'reasoning_effort', disableReasoningParams: DEEPSEEK_DISABLE_PARAMS }),
-      }, '填入 DeepSeek 推荐配置'),
+      createElement('div', { style: { fontSize: '13px', fontWeight: 500, color: 'var(--ck-text)' } }, anthropic ? 'Anthropic 请求参数' : 'OpenAI 请求参数'),
+      anthropic
+        ? null
+        : createElement('button', {
+            style: linkBtnStyle,
+            onClick: () => onChange({ ...provider, reasoningField: 'reasoning_effort', disableReasoningParams: DEEPSEEK_DISABLE_PARAMS }),
+          }, '填入 DeepSeek 推荐配置'),
     ),
-    createElement('div', { style: { marginBottom: '12px' } },
-      fieldLabel('推理强度字段名'),
-      createElement('input', { className: 'ck-set-input', style: fullInput, placeholder: 'reasoning_effort', value: provider.reasoningField || '', onChange: (e: any) => onChange({ ...provider, reasoningField: e.target.value }) }),
-      fieldHint('选中的思考档位，会把它的 API 参数值写进这个字段；留空 = reasoning_effort'),
-    ),
-    createElement('div', { style: { marginBottom: '12px' } },
-      fieldLabel('关闭思考参数（JSON）'),
-      area('disableReasoningParams', DEEPSEEK_DISABLE_PARAMS),
-      errLine(jsonError(provider.disableReasoningParams)),
-      fieldHint('选 off 档位时合并进请求体。DeepSeek 默认会思考，要填这段才能关掉'),
-    ),
+    anthropic
+      ? [
+          createElement('div', { key: 'anthropic-disable', style: { marginBottom: '12px' } },
+            fieldLabel('关闭思考参数（JSON）'),
+            area('disableReasoningParams', '{"thinking":{"type":"disabled"}}'),
+            errLine(jsonError(provider.disableReasoningParams)),
+            fieldHint('留空 = 选 off 时不发 thinking（官方 Anthropic）；DeepSeek 兼容端点默认开思考，要关闭请填 {"thinking":{"type":"disabled"}}'),
+          ),
+          createElement('div', { key: 'anthropic-hint', style: { marginBottom: '12px', fontSize: '12px', lineHeight: 1.6, color: 'var(--ck-text-2)' } },
+            '思考强度来自模型设置里的「API 参数值」，在 Anthropic 协议下它就是 thinking.budget_tokens（例如 8192）；DeepSeek 这类用 output_config.effort 的端点，可在额外请求参数里填 {"output_config":{"effort":"high"}}。'),
+        ]
+      : [
+          createElement('div', { key: 'reasoning-field', style: { marginBottom: '12px' } },
+            fieldLabel('推理强度字段名'),
+            createElement('input', { className: 'ck-set-input', style: fullInput, placeholder: 'reasoning_effort', value: provider.reasoningField || '', onChange: (e: any) => onChange({ ...provider, reasoningField: e.target.value }) }),
+            fieldHint('选中的思考档位，会把它的 API 参数值写进这个字段；留空 = reasoning_effort'),
+          ),
+          createElement('div', { key: 'disable-params', style: { marginBottom: '12px' } },
+            fieldLabel('关闭思考参数（JSON）'),
+            area('disableReasoningParams', DEEPSEEK_DISABLE_PARAMS),
+            errLine(jsonError(provider.disableReasoningParams)),
+            fieldHint('选 off 档位时合并进请求体。DeepSeek 默认会思考，要填这段才能关掉'),
+          ),
+        ],
     createElement('div', null,
       fieldLabel('额外请求参数（JSON）'),
-      area('extraParams', '{"temperature": 0.3}'),
+      area('extraParams', anthropic ? '{"temperature": 1}' : '{"temperature": 0.3}'),
       errLine(jsonError(provider.extraParams)),
-      fieldHint('每次请求都会合并进请求体；model / messages / stream 不能被覆盖'),
+      fieldHint(anthropic
+        ? '每次请求都会合并进请求体；model / messages / stream / max_tokens / thinking 不能被覆盖'
+        : '每次请求都会合并进请求体；model / messages / stream 不能被覆盖'),
     ),
   );
 }
@@ -179,7 +198,7 @@ export function CukoSettings() {
   // [261123-q4h7tn-cuko-openai] apiKey 用 undefined 表示「不修改」：界面永远不回显明文，
   // 保存时该字段缺省 = 保持库里原密文；空串才是「清除密钥」。
   const [editProvider, setEditProvider] = useState<any>({
-    id: '', name: '', baseUrl: 'http://127.0.0.1:3000', apiKey: undefined, protocol: 'cuko', models: []
+    id: '', name: '', baseUrl: 'http://127.0.0.1:3000', apiKey: undefined, protocol: 'cuko', authMode: 'both', models: []
   });
 
   const showTip = (msg: string) => {
@@ -225,7 +244,7 @@ export function CukoSettings() {
     setCukoLoading(true);
     setCukoErr('');
     try {
-      const res = await (window as any).cukoAPI.fetchModels({ baseUrl: editProvider.baseUrl, providerId: editProvider.id, apiKey: editProvider.apiKey || '', models: editProvider.models || [] });
+      const res = await (window as any).cukoAPI.fetchModels({ baseUrl: editProvider.baseUrl, providerId: editProvider.id, apiKey: editProvider.apiKey || '', protocol: editProvider.protocol, authMode: editProvider.authMode, models: editProvider.models || [] });
       if (!res || !res.success) throw new Error((res && res.error) || '获取失败');
       setEditProvider((prev: any) => ({ ...prev, models: res.models || [] }));
       setProtocolGuess(res.protocolGuess === 'openai' || res.protocolGuess === 'cuko' ? res.protocolGuess : null);
@@ -240,8 +259,10 @@ export function CukoSettings() {
   };
 
   // [261123-q4h7tn-cuko-openai] 当前所选协议（脏值一律按 cuko）与「接口返回更像哪个」的一致性
-  const curProtocol: 'openai' | 'cuko' = editProvider.protocol === 'openai' ? 'openai' : 'cuko';
-  const protocolGuessMismatch = !!protocolGuess && protocolGuess !== curProtocol;
+  const curProtocol: 'openai' | 'cuko' | 'anthropic' =
+    editProvider.protocol === 'openai' || editProvider.protocol === 'anthropic' ? editProvider.protocol : 'cuko';
+  // [261205-r3qb6b] Anthropic 不参与协议推断：选了 anthropic 就不拿旧推断结果打扰用户
+  const protocolGuessMismatch = !!protocolGuess && curProtocol !== 'anthropic' && protocolGuess !== curProtocol;
 
   const saveProvider = async () => {
     if (!editProvider.id || !editProvider.name || !editProvider.baseUrl) {
@@ -254,7 +275,7 @@ export function CukoSettings() {
     let guess: 'openai' | 'cuko' | null = protocolGuess;
     if (!protocolProbed) {
       try {
-        const probe = await (window as any).cukoAPI.fetchModels({ baseUrl: editProvider.baseUrl, providerId: editProvider.id, apiKey: editProvider.apiKey || '', models: [] });
+        const probe = await (window as any).cukoAPI.fetchModels({ baseUrl: editProvider.baseUrl, providerId: editProvider.id, apiKey: editProvider.apiKey || '', protocol: editProvider.protocol, authMode: editProvider.authMode, models: [] });
         if (probe && probe.success) {
           guess = probe.protocolGuess === 'openai' || probe.protocolGuess === 'cuko' ? probe.protocolGuess : null;
         }
@@ -453,21 +474,27 @@ export function CukoSettings() {
         createElement('input', { className: 'ck-set-input', style: { width: '100%', boxSizing: 'border-box' as const }, placeholder: 'Stateful Provider', value: editProvider.name, onChange: (e: any) => setEditProvider({ ...editProvider, name: e.target.value }) })
       ),
       createElement('div', { style: { marginBottom: '16px' } },
-        createElement('div', { style: { fontSize: '13px', marginBottom: '8px', color: 'var(--ck-text)' } }, 'API 地址'),
-        createElement('input', { className: 'ck-set-input', style: { width: '100%', boxSizing: 'border-box' as const }, placeholder: editProvider.protocol === 'openai' ? 'https://api.deepseek.com/v1' : 'http://127.0.0.1:3000', value: editProvider.baseUrl, onChange: (e: any) => { setEditProvider({ ...editProvider, baseUrl: e.target.value }); setProtocolGuess(null); setProtocolProbed(false); } })
+        createElement('div', { style: { fontSize: '13px', marginBottom: '8px', color: 'var(--ck-text)' } }, 'API 根地址'),
+        createElement('input', { className: 'ck-set-input', style: { width: '100%', boxSizing: 'border-box' as const }, placeholder: editProvider.protocol === 'anthropic' ? 'https://api.anthropic.com' : editProvider.protocol === 'openai' ? 'https://api.deepseek.com/v1' : 'http://127.0.0.1:3000', value: editProvider.baseUrl, onChange: (e: any) => { setEditProvider({ ...editProvider, baseUrl: e.target.value }); setProtocolGuess(null); setProtocolProbed(false); } }),
+        createElement('div', { style: { marginTop: '6px', fontSize: '12px', color: 'var(--ck-text-2)' } }, '只填根地址，不要带 /messages、/chat/completions 等端点路径；结尾有没有 /v1 都行。Anthropic 兼容端点示例：官方 https://api.anthropic.com、DeepSeek https://api.deepseek.com/anthropic。'),
+        /\/chat\/completions|\/messages\/?$/i.test(String(editProvider.baseUrl || ''))
+          ? createElement('div', { style: { marginTop: '4px', fontSize: '12px', color: 'var(--ck-danger)' } }, '地址里包含了接口端点，请去掉结尾的 /messages 或 /chat/completions。')
+          : null,
       ),
       createElement('div', { style: { marginBottom: '16px' } },
         createElement('div', { style: { fontSize: '13px', marginBottom: '8px', color: 'var(--ck-text)' } }, 'API 协议'),
         createElement(Select, {
-          value: editProvider.protocol === 'openai' ? 'openai' : 'cuko',
-          options: [{ value: 'cuko', label: 'Cuko API (SSE)' }, { value: 'openai', label: 'OpenAI Chat Completions' }],
+          value: curProtocol,
+          options: [{ value: 'cuko', label: 'Cuko API (SSE)' }, { value: 'openai', label: 'OpenAI Chat Completions' }, { value: 'anthropic', label: 'Anthropic Messages API' }],
           onChange: (v: string) => setEditProvider({ ...editProvider, protocol: v }),
         }),
-        // [261130-h4n8qw] 两种协议对历史与附件的处理方式不同，选之前先说清楚
+        // [261130-h4n8qw] 各协议对历史与附件的处理方式不同，选之前先说清楚
         createElement('div', { style: { marginTop: '6px', fontSize: '12px', lineHeight: 1.6, color: 'var(--ck-text-2)' } },
-          editProvider.protocol === 'openai'
-            ? 'OpenAI Chat Completions：每轮重放全部历史（靠前缀缓存省 token）；图片按 image_url 内联发送，其他文件以路径句柄交给模型读取。'
-            : 'Cuko API (SSE)：增量输入，上下文由服务端保存；附件随当前请求内联发送，不重放历史。'
+          editProvider.protocol === 'anthropic'
+            ? 'Anthropic Messages API：每轮重放全部历史；图片按 image block 内联发送，其他文件以路径句柄交给模型读取；默认在首条和末条消息上打缓存断点。'
+            : editProvider.protocol === 'openai'
+              ? 'OpenAI Chat Completions：每轮重放全部历史（靠前缀缓存省 token）；图片按 image_url 内联发送，其他文件以路径句柄交给模型读取。'
+              : 'Cuko API (SSE)：增量输入，上下文由服务端保存；附件随当前请求内联发送，不重放历史。'
         ),
         // [261123-q4h7tn-cuko-openai] 接口返回与所选协议不一致时在下方提示（只提示，不自动改；判断不一定准）
         protocolGuessMismatch
@@ -481,6 +508,22 @@ export function CukoSettings() {
           )
           : null,
       ),
+      // [261205-r3qb6b-cuko-anthropic] 认证方式只在 Anthropic 协议下出现，默认两者都发
+      editProvider.protocol === 'anthropic'
+        ? createElement('div', { style: { marginBottom: '16px' } },
+            fieldLabel('认证方式'),
+            createElement(Select, {
+              value: editProvider.authMode || 'both',
+              options: [
+                { value: 'both', label: '两者都发（x-api-key + Bearer，推荐）' },
+                { value: 'x-api-key', label: '只发 x-api-key（Anthropic 官方）' },
+                { value: 'bearer', label: '只发 Authorization: Bearer（部分中转）' },
+              ],
+              onChange: (v: string) => setEditProvider({ ...editProvider, authMode: v }),
+            }),
+            fieldHint('anthropic-version 固定 2023-06-01，不需要配置。'),
+          )
+        : null,
       createElement('div', { style: { marginBottom: '24px' } },
         createElement('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' } },
           createElement('div', { style: { fontSize: '13px', color: 'var(--ck-text)' } }, 'API 密钥'),
@@ -514,7 +557,9 @@ export function CukoSettings() {
           : null,
       ),
 
-      editProvider.protocol === 'openai' ? createElement(OpenAiParams, { provider: editProvider, onChange: setEditProvider }) : null,
+      editProvider.protocol === 'openai' || editProvider.protocol === 'anthropic'
+        ? createElement(OpenAiParams, { provider: editProvider, onChange: setEditProvider })
+        : null,
       createElement('div', { style: { marginBottom: '24px' } },
         createElement('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' } },
           createElement('div', { style: { fontSize: '13px', color: 'var(--ck-text)' } }, '模型目录'),

@@ -30527,7 +30527,7 @@ body {
     { id: "high", value: "high" },
     { id: "max", value: "max" }
   ];
-  var protocolLabel = (p) => p === "openai" ? "OpenAI Chat Completions" : "Cuko API";
+  var protocolLabel = (p) => p === "openai" ? "OpenAI Chat Completions" : p === "anthropic" ? "Anthropic Messages API" : "Cuko API";
   var linkBtnStyle = { background: "none", border: "none", color: "var(--ck-text-2)", fontSize: "12px", cursor: "pointer", padding: 0 };
   var fullInput = { width: "100%", boxSizing: "border-box" };
   var fieldLabel = (text) => (0, import_react9.createElement)("div", { style: { fontSize: "13px", marginBottom: "8px", color: "var(--ck-text)" } }, text);
@@ -30548,6 +30548,7 @@ body {
     return Number.isInteger(n) && n > 0 ? n : void 0;
   }
   function OpenAiParams({ provider, onChange }) {
+    const anthropic = provider.protocol === "anthropic";
     const area = (key2, placeholder) => (0, import_react9.createElement)("textarea", {
       className: "ck-set-textarea",
       style: { ...fullInput, minHeight: "64px", fontFamily: "monospace", fontSize: "12px" },
@@ -30561,34 +30562,50 @@ body {
       (0, import_react9.createElement)(
         "div",
         { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" } },
-        (0, import_react9.createElement)("div", { style: { fontSize: "13px", fontWeight: 500, color: "var(--ck-text)" } }, "OpenAI \u8BF7\u6C42\u53C2\u6570"),
-        (0, import_react9.createElement)("button", {
+        (0, import_react9.createElement)("div", { style: { fontSize: "13px", fontWeight: 500, color: "var(--ck-text)" } }, anthropic ? "Anthropic \u8BF7\u6C42\u53C2\u6570" : "OpenAI \u8BF7\u6C42\u53C2\u6570"),
+        anthropic ? null : (0, import_react9.createElement)("button", {
           style: linkBtnStyle,
           onClick: () => onChange({ ...provider, reasoningField: "reasoning_effort", disableReasoningParams: DEEPSEEK_DISABLE_PARAMS })
         }, "\u586B\u5165 DeepSeek \u63A8\u8350\u914D\u7F6E")
       ),
-      (0, import_react9.createElement)(
-        "div",
-        { style: { marginBottom: "12px" } },
-        fieldLabel("\u63A8\u7406\u5F3A\u5EA6\u5B57\u6BB5\u540D"),
-        (0, import_react9.createElement)("input", { className: "ck-set-input", style: fullInput, placeholder: "reasoning_effort", value: provider.reasoningField || "", onChange: (e2) => onChange({ ...provider, reasoningField: e2.target.value }) }),
-        fieldHint("\u9009\u4E2D\u7684\u601D\u8003\u6863\u4F4D\uFF0C\u4F1A\u628A\u5B83\u7684 API \u53C2\u6570\u503C\u5199\u8FDB\u8FD9\u4E2A\u5B57\u6BB5\uFF1B\u7559\u7A7A = reasoning_effort")
-      ),
-      (0, import_react9.createElement)(
-        "div",
-        { style: { marginBottom: "12px" } },
-        fieldLabel("\u5173\u95ED\u601D\u8003\u53C2\u6570\uFF08JSON\uFF09"),
-        area("disableReasoningParams", DEEPSEEK_DISABLE_PARAMS),
-        errLine(jsonError(provider.disableReasoningParams)),
-        fieldHint("\u9009 off \u6863\u4F4D\u65F6\u5408\u5E76\u8FDB\u8BF7\u6C42\u4F53\u3002DeepSeek \u9ED8\u8BA4\u4F1A\u601D\u8003\uFF0C\u8981\u586B\u8FD9\u6BB5\u624D\u80FD\u5173\u6389")
-      ),
+      anthropic ? [
+        (0, import_react9.createElement)(
+          "div",
+          { key: "anthropic-disable", style: { marginBottom: "12px" } },
+          fieldLabel("\u5173\u95ED\u601D\u8003\u53C2\u6570\uFF08JSON\uFF09"),
+          area("disableReasoningParams", '{"thinking":{"type":"disabled"}}'),
+          errLine(jsonError(provider.disableReasoningParams)),
+          fieldHint('\u7559\u7A7A = \u9009 off \u65F6\u4E0D\u53D1 thinking\uFF08\u5B98\u65B9 Anthropic\uFF09\uFF1BDeepSeek \u517C\u5BB9\u7AEF\u70B9\u9ED8\u8BA4\u5F00\u601D\u8003\uFF0C\u8981\u5173\u95ED\u8BF7\u586B {"thinking":{"type":"disabled"}}')
+        ),
+        (0, import_react9.createElement)(
+          "div",
+          { key: "anthropic-hint", style: { marginBottom: "12px", fontSize: "12px", lineHeight: 1.6, color: "var(--ck-text-2)" } },
+          '\u601D\u8003\u5F3A\u5EA6\u6765\u81EA\u6A21\u578B\u8BBE\u7F6E\u91CC\u7684\u300CAPI \u53C2\u6570\u503C\u300D\uFF0C\u5728 Anthropic \u534F\u8BAE\u4E0B\u5B83\u5C31\u662F thinking.budget_tokens\uFF08\u4F8B\u5982 8192\uFF09\uFF1BDeepSeek \u8FD9\u7C7B\u7528 output_config.effort \u7684\u7AEF\u70B9\uFF0C\u53EF\u5728\u989D\u5916\u8BF7\u6C42\u53C2\u6570\u91CC\u586B {"output_config":{"effort":"high"}}\u3002'
+        )
+      ] : [
+        (0, import_react9.createElement)(
+          "div",
+          { key: "reasoning-field", style: { marginBottom: "12px" } },
+          fieldLabel("\u63A8\u7406\u5F3A\u5EA6\u5B57\u6BB5\u540D"),
+          (0, import_react9.createElement)("input", { className: "ck-set-input", style: fullInput, placeholder: "reasoning_effort", value: provider.reasoningField || "", onChange: (e2) => onChange({ ...provider, reasoningField: e2.target.value }) }),
+          fieldHint("\u9009\u4E2D\u7684\u601D\u8003\u6863\u4F4D\uFF0C\u4F1A\u628A\u5B83\u7684 API \u53C2\u6570\u503C\u5199\u8FDB\u8FD9\u4E2A\u5B57\u6BB5\uFF1B\u7559\u7A7A = reasoning_effort")
+        ),
+        (0, import_react9.createElement)(
+          "div",
+          { key: "disable-params", style: { marginBottom: "12px" } },
+          fieldLabel("\u5173\u95ED\u601D\u8003\u53C2\u6570\uFF08JSON\uFF09"),
+          area("disableReasoningParams", DEEPSEEK_DISABLE_PARAMS),
+          errLine(jsonError(provider.disableReasoningParams)),
+          fieldHint("\u9009 off \u6863\u4F4D\u65F6\u5408\u5E76\u8FDB\u8BF7\u6C42\u4F53\u3002DeepSeek \u9ED8\u8BA4\u4F1A\u601D\u8003\uFF0C\u8981\u586B\u8FD9\u6BB5\u624D\u80FD\u5173\u6389")
+        )
+      ],
       (0, import_react9.createElement)(
         "div",
         null,
         fieldLabel("\u989D\u5916\u8BF7\u6C42\u53C2\u6570\uFF08JSON\uFF09"),
-        area("extraParams", '{"temperature": 0.3}'),
+        area("extraParams", anthropic ? '{"temperature": 1}' : '{"temperature": 0.3}'),
         errLine(jsonError(provider.extraParams)),
-        fieldHint("\u6BCF\u6B21\u8BF7\u6C42\u90FD\u4F1A\u5408\u5E76\u8FDB\u8BF7\u6C42\u4F53\uFF1Bmodel / messages / stream \u4E0D\u80FD\u88AB\u8986\u76D6")
+        fieldHint(anthropic ? "\u6BCF\u6B21\u8BF7\u6C42\u90FD\u4F1A\u5408\u5E76\u8FDB\u8BF7\u6C42\u4F53\uFF1Bmodel / messages / stream / max_tokens / thinking \u4E0D\u80FD\u88AB\u8986\u76D6" : "\u6BCF\u6B21\u8BF7\u6C42\u90FD\u4F1A\u5408\u5E76\u8FDB\u8BF7\u6C42\u4F53\uFF1Bmodel / messages / stream \u4E0D\u80FD\u88AB\u8986\u76D6")
       )
     );
   }
@@ -30715,6 +30732,7 @@ body {
       baseUrl: "http://127.0.0.1:3000",
       apiKey: void 0,
       protocol: "cuko",
+      authMode: "both",
       models: []
     });
     const showTip = (msg) => {
@@ -30759,7 +30777,7 @@ body {
       setCukoLoading(true);
       setCukoErr("");
       try {
-        const res = await window.cukoAPI.fetchModels({ baseUrl: editProvider.baseUrl, providerId: editProvider.id, apiKey: editProvider.apiKey || "", models: editProvider.models || [] });
+        const res = await window.cukoAPI.fetchModels({ baseUrl: editProvider.baseUrl, providerId: editProvider.id, apiKey: editProvider.apiKey || "", protocol: editProvider.protocol, authMode: editProvider.authMode, models: editProvider.models || [] });
         if (!res || !res.success) throw new Error(res && res.error || "\u83B7\u53D6\u5931\u8D25");
         setEditProvider((prev) => ({ ...prev, models: res.models || [] }));
         setProtocolGuess(res.protocolGuess === "openai" || res.protocolGuess === "cuko" ? res.protocolGuess : null);
@@ -30772,8 +30790,8 @@ body {
         setCukoLoading(false);
       }
     };
-    const curProtocol = editProvider.protocol === "openai" ? "openai" : "cuko";
-    const protocolGuessMismatch = !!protocolGuess && protocolGuess !== curProtocol;
+    const curProtocol = editProvider.protocol === "openai" || editProvider.protocol === "anthropic" ? editProvider.protocol : "cuko";
+    const protocolGuessMismatch = !!protocolGuess && curProtocol !== "anthropic" && protocolGuess !== curProtocol;
     const saveProvider = async () => {
       if (!editProvider.id || !editProvider.name || !editProvider.baseUrl) {
         setCukoErr("\u8BF7\u586B\u5199\u5B8C\u6574\u7684 Provider ID\u3001\u540D\u79F0\u548C\u5730\u5740");
@@ -30782,7 +30800,7 @@ body {
       let guess = protocolGuess;
       if (!protocolProbed) {
         try {
-          const probe = await window.cukoAPI.fetchModels({ baseUrl: editProvider.baseUrl, providerId: editProvider.id, apiKey: editProvider.apiKey || "", models: [] });
+          const probe = await window.cukoAPI.fetchModels({ baseUrl: editProvider.baseUrl, providerId: editProvider.id, apiKey: editProvider.apiKey || "", protocol: editProvider.protocol, authMode: editProvider.authMode, models: [] });
           if (probe && probe.success) {
             guess = probe.protocolGuess === "openai" || probe.protocolGuess === "cuko" ? probe.protocolGuess : null;
           }
@@ -31022,27 +31040,29 @@ body {
         (0, import_react9.createElement)(
           "div",
           { style: { marginBottom: "16px" } },
-          (0, import_react9.createElement)("div", { style: { fontSize: "13px", marginBottom: "8px", color: "var(--ck-text)" } }, "API \u5730\u5740"),
-          (0, import_react9.createElement)("input", { className: "ck-set-input", style: { width: "100%", boxSizing: "border-box" }, placeholder: editProvider.protocol === "openai" ? "https://api.deepseek.com/v1" : "http://127.0.0.1:3000", value: editProvider.baseUrl, onChange: (e2) => {
+          (0, import_react9.createElement)("div", { style: { fontSize: "13px", marginBottom: "8px", color: "var(--ck-text)" } }, "API \u6839\u5730\u5740"),
+          (0, import_react9.createElement)("input", { className: "ck-set-input", style: { width: "100%", boxSizing: "border-box" }, placeholder: editProvider.protocol === "anthropic" ? "https://api.anthropic.com" : editProvider.protocol === "openai" ? "https://api.deepseek.com/v1" : "http://127.0.0.1:3000", value: editProvider.baseUrl, onChange: (e2) => {
             setEditProvider({ ...editProvider, baseUrl: e2.target.value });
             setProtocolGuess(null);
             setProtocolProbed(false);
-          } })
+          } }),
+          (0, import_react9.createElement)("div", { style: { marginTop: "6px", fontSize: "12px", color: "var(--ck-text-2)" } }, "\u53EA\u586B\u6839\u5730\u5740\uFF0C\u4E0D\u8981\u5E26 /messages\u3001/chat/completions \u7B49\u7AEF\u70B9\u8DEF\u5F84\uFF1B\u7ED3\u5C3E\u6709\u6CA1\u6709 /v1 \u90FD\u884C\u3002Anthropic \u517C\u5BB9\u7AEF\u70B9\u793A\u4F8B\uFF1A\u5B98\u65B9 https://api.anthropic.com\u3001DeepSeek https://api.deepseek.com/anthropic\u3002"),
+          /\/chat\/completions|\/messages\/?$/i.test(String(editProvider.baseUrl || "")) ? (0, import_react9.createElement)("div", { style: { marginTop: "4px", fontSize: "12px", color: "var(--ck-danger)" } }, "\u5730\u5740\u91CC\u5305\u542B\u4E86\u63A5\u53E3\u7AEF\u70B9\uFF0C\u8BF7\u53BB\u6389\u7ED3\u5C3E\u7684 /messages \u6216 /chat/completions\u3002") : null
         ),
         (0, import_react9.createElement)(
           "div",
           { style: { marginBottom: "16px" } },
           (0, import_react9.createElement)("div", { style: { fontSize: "13px", marginBottom: "8px", color: "var(--ck-text)" } }, "API \u534F\u8BAE"),
           (0, import_react9.createElement)(Select, {
-            value: editProvider.protocol === "openai" ? "openai" : "cuko",
-            options: [{ value: "cuko", label: "Cuko API (SSE)" }, { value: "openai", label: "OpenAI Chat Completions" }],
+            value: curProtocol,
+            options: [{ value: "cuko", label: "Cuko API (SSE)" }, { value: "openai", label: "OpenAI Chat Completions" }, { value: "anthropic", label: "Anthropic Messages API" }],
             onChange: (v) => setEditProvider({ ...editProvider, protocol: v })
           }),
-          // [261130-h4n8qw] 两种协议对历史与附件的处理方式不同，选之前先说清楚
+          // [261130-h4n8qw] 各协议对历史与附件的处理方式不同，选之前先说清楚
           (0, import_react9.createElement)(
             "div",
             { style: { marginTop: "6px", fontSize: "12px", lineHeight: 1.6, color: "var(--ck-text-2)" } },
-            editProvider.protocol === "openai" ? "OpenAI Chat Completions\uFF1A\u6BCF\u8F6E\u91CD\u653E\u5168\u90E8\u5386\u53F2\uFF08\u9760\u524D\u7F00\u7F13\u5B58\u7701 token\uFF09\uFF1B\u56FE\u7247\u6309 image_url \u5185\u8054\u53D1\u9001\uFF0C\u5176\u4ED6\u6587\u4EF6\u4EE5\u8DEF\u5F84\u53E5\u67C4\u4EA4\u7ED9\u6A21\u578B\u8BFB\u53D6\u3002" : "Cuko API (SSE)\uFF1A\u589E\u91CF\u8F93\u5165\uFF0C\u4E0A\u4E0B\u6587\u7531\u670D\u52A1\u7AEF\u4FDD\u5B58\uFF1B\u9644\u4EF6\u968F\u5F53\u524D\u8BF7\u6C42\u5185\u8054\u53D1\u9001\uFF0C\u4E0D\u91CD\u653E\u5386\u53F2\u3002"
+            editProvider.protocol === "anthropic" ? "Anthropic Messages API\uFF1A\u6BCF\u8F6E\u91CD\u653E\u5168\u90E8\u5386\u53F2\uFF1B\u56FE\u7247\u6309 image block \u5185\u8054\u53D1\u9001\uFF0C\u5176\u4ED6\u6587\u4EF6\u4EE5\u8DEF\u5F84\u53E5\u67C4\u4EA4\u7ED9\u6A21\u578B\u8BFB\u53D6\uFF1B\u9ED8\u8BA4\u5728\u9996\u6761\u548C\u672B\u6761\u6D88\u606F\u4E0A\u6253\u7F13\u5B58\u65AD\u70B9\u3002" : editProvider.protocol === "openai" ? "OpenAI Chat Completions\uFF1A\u6BCF\u8F6E\u91CD\u653E\u5168\u90E8\u5386\u53F2\uFF08\u9760\u524D\u7F00\u7F13\u5B58\u7701 token\uFF09\uFF1B\u56FE\u7247\u6309 image_url \u5185\u8054\u53D1\u9001\uFF0C\u5176\u4ED6\u6587\u4EF6\u4EE5\u8DEF\u5F84\u53E5\u67C4\u4EA4\u7ED9\u6A21\u578B\u8BFB\u53D6\u3002" : "Cuko API (SSE)\uFF1A\u589E\u91CF\u8F93\u5165\uFF0C\u4E0A\u4E0B\u6587\u7531\u670D\u52A1\u7AEF\u4FDD\u5B58\uFF1B\u9644\u4EF6\u968F\u5F53\u524D\u8BF7\u6C42\u5185\u8054\u53D1\u9001\uFF0C\u4E0D\u91CD\u653E\u5386\u53F2\u3002"
           ),
           // [261123-q4h7tn-cuko-openai] 接口返回与所选协议不一致时在下方提示（只提示，不自动改；判断不一定准）
           protocolGuessMismatch ? (0, import_react9.createElement)(
@@ -31058,6 +31078,22 @@ body {
             )
           ) : null
         ),
+        // [261205-r3qb6b-cuko-anthropic] 认证方式只在 Anthropic 协议下出现，默认两者都发
+        editProvider.protocol === "anthropic" ? (0, import_react9.createElement)(
+          "div",
+          { style: { marginBottom: "16px" } },
+          fieldLabel("\u8BA4\u8BC1\u65B9\u5F0F"),
+          (0, import_react9.createElement)(Select, {
+            value: editProvider.authMode || "both",
+            options: [
+              { value: "both", label: "\u4E24\u8005\u90FD\u53D1\uFF08x-api-key + Bearer\uFF0C\u63A8\u8350\uFF09" },
+              { value: "x-api-key", label: "\u53EA\u53D1 x-api-key\uFF08Anthropic \u5B98\u65B9\uFF09" },
+              { value: "bearer", label: "\u53EA\u53D1 Authorization: Bearer\uFF08\u90E8\u5206\u4E2D\u8F6C\uFF09" }
+            ],
+            onChange: (v) => setEditProvider({ ...editProvider, authMode: v })
+          }),
+          fieldHint("anthropic-version \u56FA\u5B9A 2023-06-01\uFF0C\u4E0D\u9700\u8981\u914D\u7F6E\u3002")
+        ) : null,
         (0, import_react9.createElement)(
           "div",
           { style: { marginBottom: "24px" } },
@@ -31092,7 +31128,7 @@ body {
           // [261123-q4h7tn-cuko-openai] 加密可用性提示：不可用时拒绝保存密钥，绝不静默存明文
           enc ? enc.available ? (0, import_react9.createElement)("div", { style: { fontSize: "12px", marginTop: "4px", color: "var(--ck-text-2)" } }, "\u5BC6\u94A5\u7528\u7CFB\u7EDF\u52A0\u5BC6\u4FDD\u5B58\uFF08" + (enc.backend === "dpapi" ? "Windows DPAPI" : enc.backend === "keychain" ? "macOS Keychain" : "Linux " + enc.backend) + "\uFF09\uFF0C\u4E0D\u4F1A\u4EE5\u660E\u6587\u843D\u76D8\uFF0C\u4E5F\u4E0D\u4F1A\u56DE\u663E\u5230\u754C\u9762\u3002") : (0, import_react9.createElement)("div", { style: { fontSize: "12px", marginTop: "4px", color: "var(--ck-danger)" } }, "\u672C\u673A\u65E0\u6CD5\u5B89\u5168\u4FDD\u5B58\u5BC6\u94A5\uFF1A" + (enc.reason || "\u7CFB\u7EDF\u52A0\u5BC6\u4E0D\u53EF\u7528") + "\u3002\u6B64\u65F6\u4FDD\u5B58\u5BC6\u94A5\u4F1A\u88AB\u62D2\u7EDD\u3002") : null
         ),
-        editProvider.protocol === "openai" ? (0, import_react9.createElement)(OpenAiParams, { provider: editProvider, onChange: setEditProvider }) : null,
+        editProvider.protocol === "openai" || editProvider.protocol === "anthropic" ? (0, import_react9.createElement)(OpenAiParams, { provider: editProvider, onChange: setEditProvider }) : null,
         (0, import_react9.createElement)(
           "div",
           { style: { marginBottom: "24px" } },

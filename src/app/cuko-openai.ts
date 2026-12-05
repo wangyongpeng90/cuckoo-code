@@ -12,12 +12,15 @@
  */
 import { createSseDecoder } from './cuko-run-protocol.js';
 
-export type CukoProtocol = 'cuko' | 'openai';
+export type CukoProtocol = 'cuko' | 'openai' | 'anthropic';
 export type SentRole = 'user' | 'assistant';
 
-/** Provider 协议归一化：只有 openai 走 Chat Completions，其他（空值、cuko、cuko-api）一律 cuko */
+/** [261205-r3qb6b-cuko-anthropic] Provider 协议归一化：openai / anthropic 各有专属实现，其他（空值、cuko、cuko-api）一律 cuko */
 export function normalizeProtocol(value: unknown): CukoProtocol {
-  return String(value ?? '').trim().toLowerCase() === 'openai' ? 'openai' : 'cuko';
+  const v = String(value ?? '').trim().toLowerCase();
+  if (v === 'openai') return 'openai';
+  if (v === 'anthropic') return 'anthropic';
+  return 'cuko';
 }
 
 /** 拼接接口地址：地址末尾已有 /v1 时不再重复（https://api.deepseek.com 与 https://api.deepseek.com/v1 都能用） */
@@ -370,20 +373,20 @@ export function parseSentAttachments(raw: unknown): SentAttachment[] {
   return out;
 }
 
-interface SentGroupRow {
+export interface SentGroupRow {
   row: SentRow;
   text: string;
   atts: SentAttachment[];
 }
 
-interface SentGroup {
+export interface SentGroup {
   role: SentRole;
   text: string;
   items: SentGroupRow[];
 }
 
 /** 按落库顺序分组：相邻同角色合并、空行跳过；有附件没文本的行保留（纯附件消息） */
-function groupSentRows(rows: SentRow[]): SentGroup[] {
+export function groupSentRows(rows: SentRow[]): SentGroup[] {
   const out: SentGroup[] = [];
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!row) continue;

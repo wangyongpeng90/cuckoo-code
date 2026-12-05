@@ -17,7 +17,10 @@ import { pickJsResultPhrase } from '../../overlay/js-result-phrases.js';
 import { nowLocalIso } from '../../infra/time.js';
 import { splitPromptByH1 } from '../cuko-run-protocol.js';
 import { attachmentsRoot, readAttachmentBase64, removeSessionAttachments } from '../cuko-attachments.js';
-import { normalizeProtocol, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
+import { normalizeProtocol, joinApiUrl, parseJsonObjectParam, parseModelList, guessProtocolFromModelList, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
+import { anthropicModelsFallbackUrl, anthropicUrl, buildAnthropicListHeaders, builtinAnthropicMeta, normalizeAuthMode, parseAnthropicModelList } from '../cuko-anthropic.js';
+import type { AnthropicAuthMode } from '../cuko-anthropic.js';
+import type { CukoProtocol } from '../cuko-openai.js';
 import { connectAccount } from '../capy-account.js';
 import { applyProxy, checkEgress, egressFetch, loadProxy, readSystemProxy } from '../capy-egress.js';
 import { croliStatus, removeCroliAccount, setCroliDataDir } from '../croli-account.js';
@@ -403,6 +406,8 @@ ipcMain.handle('cuko:market-list', async (_event: any, topic: string) => {
           apiKeyMask: masked,
           apiKeyReadable: readable,
           protocol: normalizeProtocol(p.protocol),
+          // [261205-r3qb6b-cuko-anthropic] 认证方式只在 Anthropic 协议下生效
+          authMode: normalizeAuthMode(p.auth_mode),
           extraParams: p.extra_params || '',
           reasoningField: p.reasoning_field || '',
           disableReasoningParams: p.disable_reasoning_params || '',
@@ -414,8 +419,7 @@ ipcMain.handle('cuko:market-list', async (_event: any, topic: string) => {
   });
 
   // [261201-m7x2qd] 写库逻辑在 cuko-provider-store.ts，设置页与 cuko 命令行共用
-  ipcMain.handle('cuko:save-provider', async (_event: any, provider: any) => saveProvider(getDb(), provider));
-
+  ipcMain.handle('cuko:save-provider', async (_event: any, provider: any) => saveProvider(getDb(), provider));
   // 侧边栏「刷新模型」：逐个 Provider 请求模型列表，只更新接口信息
   ipcMain.handle('cuko:refresh-models', async () => {
     const db = getDb();
@@ -426,8 +430,7 @@ ipcMain.handle('cuko:market-list', async (_event: any, topic: string) => {
       await Promise.all(providers.map(async (p: any) => {
         try {
           const r = await refreshProviderModels(db, p.id, p.id === FREE_PROVIDER_ID || p.id === CHAT_COMPLETIONS_PROVIDER_ID);
-          if (r.error) errors.push(p.name + ': ' + r.error);
-        } catch (err: any) {
+          if (r.error) errors.push(p.name + ': ' + r.error);        } catch (err: any) {
           errors.push(p.name + ': ' + (err?.message || String(err)));
         }
       }));
@@ -453,7 +456,21 @@ ipcMain.handle('cuko:market-list', async (_event: any, topic: string) => {
           }
         }
       }
-      const fetched = await requestModelList(String(params?.baseUrl || ''), key);
+      let protocol: CukoProtocol = normalizeProtocol(params?.protocol);
+      let authMode: AnthropicAuthMode = normalizeAuthMode(params?.authMode);
+      if (providerId) {
+        const db = getDb();
+        if (db) {
+          try {
+            const row = db.prepare('SELECT protocol, auth_mode FROM cuko_providers WHERE id = ?').get(providerId) as any;
+            if (row) {
+              if (params?.protocol === undefined) protocol = normalizeProtocol(row.protocol);
+              if (params?.authMode === undefined) authMode = normalizeAuthMode(row.auth_mode);
+            }
+          } catch { /* 读不到就按表单值 */ }
+        }
+      }
+      const fetched = await requestModelList(String(params?.baseUrl || ''), key, protocol, authMode);
       const current: any[] = Array.isArray(params?.models) ? params.models : [];
       // protocolGuess 只给界面提示用（'openai' / 'cuko' / null = 判断不了）
       return { success: true, count: fetched.listed.length, models: mergeFetchedForForm(current, fetched.listed), protocolGuess: fetched.protocolGuess };
