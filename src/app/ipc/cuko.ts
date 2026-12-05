@@ -111,7 +111,7 @@ async function requestModelList(baseUrl: string, apiKey: string | null, protocol
     try {
       json = await readJson(anthropicUrl(baseUrl, '/models'));
     } catch (err: any) {
-      // DeepSeek 等兼容端点：模型列表在站点根 /models，不在 /anthropic/v1/models
+      // [261205-r3qb6b-cuko-anthropic] DeepSeek 等兼容端点：模型列表在站点根 /models，不在 /anthropic/v1/models
       const fallback = anthropicModelsFallbackUrl(baseUrl);
       if (!fallback) throw err;
       try {
@@ -260,6 +260,7 @@ export function registerCukoIpc(): void {
           apiKeyMask: masked,
           apiKeyReadable: readable,
           protocol: normalizeProtocol(p.protocol),
+          // [261205-r3qb6b-cuko-anthropic] 认证方式只在 Anthropic 协议下生效
           authMode: normalizeAuthMode(p.auth_mode),
           extraParams: p.extra_params || '',
           reasoningField: p.reasoning_field || '',
@@ -276,6 +277,7 @@ export function registerCukoIpc(): void {
     if (!db) return { success: false, error: 'Database unavailable' };
     if (!provider || !provider.id) return { success: false, error: '缺少 Provider ID' };
     const protocol = normalizeProtocol(provider.protocol);
+    // [261205-r3qb6b-cuko-anthropic] 认证方式：both / x-api-key / bearer，默认 both
     const authMode = normalizeAuthMode(provider.authMode);
     const extraText = String(provider.extraParams || '').trim();
     const disableText = String(provider.disableReasoningParams || '').trim();

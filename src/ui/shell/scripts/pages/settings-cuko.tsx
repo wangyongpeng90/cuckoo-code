@@ -508,6 +508,7 @@ export function CukoSettings() {
           )
           : null,
       ),
+      // [261205-r3qb6b-cuko-anthropic] 认证方式只在 Anthropic 协议下出现，默认两者都发
       editProvider.protocol === 'anthropic'
         ? createElement('div', { style: { marginBottom: '16px' } },
             fieldLabel('认证方式'),

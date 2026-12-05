@@ -1733,6 +1733,7 @@ function ChatApp() {
   };
 
   const attachmentAdapter = useMemo(
+    // [261205-r3qb6b-cuko-anthropic] Anthropic 的图片也内联发送，附件适配按 openai 处理
     () => createCukoAttachmentAdapter(() => {
       const protocol = providers.find((p) => p.id === config.providerId)?.protocol;
       return protocol === 'openai' || protocol === 'anthropic' ? 'openai' : 'cuko';

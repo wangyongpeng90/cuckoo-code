@@ -122,7 +122,7 @@ interface CukoRun extends CukoRunSnapshot {
   authMode?: AnthropicAuthMode;
 }
 
-/** 需要每轮重放历史的协议（OpenAI / Anthropic）：sent_text 与工具卡片原文都按这套规则 */
+/** [261205-r3qb6b-cuko-anthropic] 需要每轮重放历史的协议（OpenAI / Anthropic）：sent_text 与工具卡片原文都按这套规则，后端判断不要只认 'openai' */
 function isReplayProtocol(protocol: CukoProtocol | undefined): boolean {
   return protocol === 'openai' || protocol === 'anthropic';
 }
@@ -1588,7 +1588,7 @@ interface AnthropicRequestOptions {
   disableParams: Record<string, any> | null;
 }
 
-/** 每轮请求前从库里读：额外参数、模型设置、会话思考档位 */
+/** [261205-r3qb6b-cuko-anthropic] 每轮请求前从库里读：额外参数、关闭思考参数、模型设置、会话思考档位 */
 function loadAnthropicRequestOptions(run: CukoRun): AnthropicRequestOptions {
   const out: AnthropicRequestOptions = { extraParams: null, maxTokens: null, meta: null, effort: null, disableParams: null };
   const db = getDb();
@@ -1628,7 +1628,7 @@ interface AnthropicAttempt {
   requestId?: string;
 }
 
-/** 从 Anthropic 的 HTTP 错误体里读出 type / message（读不出就返回空） */
+/** [261205-r3qb6b-cuko-anthropic] 从 Anthropic 的 HTTP 错误体里读出 type / message（错误分类靠它区分 AUTH / RATE_LIMIT 等） */
 function parseAnthropicErrorBody(text: string): { type?: string; message?: string } {
   if (!text) return {};
   try {
@@ -1644,7 +1644,7 @@ function parseAnthropicErrorBody(text: string): { type?: string; message?: strin
   return {};
 }
 
-/** 一次 Messages 请求（流式）；每次尝试都记一条请求日志 */
+/** [261205-r3qb6b-cuko-anthropic] 一次 Messages 请求（流式）；每次尝试都记一条请求日志，重试时请求体必须逐字节相同（前缀缓存） */
 async function anthropicAttempt(
   run: CukoRun,
   url: string,
@@ -1738,7 +1738,7 @@ async function anthropicAttempt(
 }
 
 /**
- * Anthropic 协议的一轮：按 rowid 顺序重放原文 → 打缓存断点 → 请求 → 解析；
+ * [261205-r3qb6b-cuko-anthropic] Anthropic 协议的一轮：按 rowid 顺序重放原文 → 打缓存断点 → 请求 → 解析；
  * 网络 / 断开 / 429 / 5xx / 529 原样重发，最多 MAX_RETRIES 次，尊重 retry-after。
  */
 async function streamAnthropicRound(run: CukoRun): Promise<RoundResult> {

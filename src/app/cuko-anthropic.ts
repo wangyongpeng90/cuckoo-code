@@ -52,7 +52,7 @@ export function normalizeAuthMode(value: unknown): AnthropicAuthMode {
   return 'both';
 }
 
-/** API 根地址：base 结尾是 /v1 就原样用，否则补一个 /v1（与 deepseek-harness 的 messagesApiRoot 一致） */
+/** [261205-r3qb6b-cuko-anthropic] API 根地址：base 结尾是 /v1 就原样用，否则补一个 /v1（与 deepseek-harness 的 messagesApiRoot 一致，决策 9） */
 export function apiRootOf(baseUrl: string): string {
   const base = String(baseUrl ?? '').trim().replace(/\/+$/, '');
   if (!base) return '';
@@ -66,7 +66,7 @@ export function anthropicUrl(baseUrl: string, endpoint: string): string {
   return root + path;
 }
 
-/** 请求头：Content-Type / Accept / anthropic-version 固定，认证头按模式注入 */
+/** [261205-r3qb6b-cuko-anthropic] 请求头：anthropic-version 固定 2023-06-01；认证头按下拉（官方 x-api-key / 中转 Bearer / 默认两者都发，决策 2） */
 export function buildAnthropicHeaders(apiKey: string, authMode: AnthropicAuthMode): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -143,8 +143,8 @@ export function buildAnthropicMessages(rows: SentRow[], assembly: AttachmentAsse
 
 export const CACHE_CONTROL_EPHEMERAL = { type: 'ephemeral' } as const;
 
-/**
- * 打两个缓存断点：第一条 user（承载系统提示词）的最后一个块 + 最后一条消息的最后一个块。
+/** [261205-r3qb6b-cuko-anthropic]
+ * 打两个缓存断点（决策 6）：第一条 user（承载系统提示词）的最后一个块 + 最后一条消息的最后一个块。
  * 复制出新数组，不改入参；空消息原样保留。
  */
 export function applyCacheControl(messages: AnthropicMessage[]): AnthropicMessage[] {
@@ -198,7 +198,7 @@ function mergeAnthropicUnreserved(body: Record<string, any>, extra: unknown): vo
   }
 }
 
-/** 合并顺序（后者覆盖前者）：额外参数 → 必需字段；thinking 只在开了思考时出现 */
+/** [261205-r3qb6b-cuko-anthropic] 合并顺序（后者覆盖前者）：额外参数 → 必需字段；thinking 只在开了思考时出现；选 off 时合并关闭参数（DeepSeek 必须显式 disabled） */
 export function buildAnthropicBody(options: AnthropicBodyOptions): Record<string, any> {
   const body: Record<string, any> = {};
   mergeAnthropicUnreserved(body, options.extraParams);
@@ -216,7 +216,7 @@ export function buildAnthropicBody(options: AnthropicBodyOptions): Record<string
   return body;
 }
 
-/** max_tokens 三级兜底：请求参数 → 模型目录 → 默认 8192 */
+/** [261205-r3qb6b-cuko-anthropic] max_tokens 三级兜底（决策 5）：请求参数 → 模型目录 → 默认 8192；Anthropic 该字段必填 */
 export function resolveAnthropicMaxTokens(
   explicit: number | null | undefined,
   meta: ModelMeta | null | undefined,
@@ -241,8 +241,8 @@ export interface AnthropicThinking {
   maxTokens: number;
 }
 
-/**
- * 会话档位 → thinking.budget_tokens。
+/** [261205-r3qb6b-cuko-anthropic]
+ * 会话档位 → thinking.budget_tokens（决策 4）。
  * 复用现有档位表：档位的 API 参数值是数字就直接用，是档位名就按 NAMED_THINKING_BUDGETS 映射；
  * 选 off / 模型没开档位 → 返回 null（完全不发 thinking 字段）。
  */
@@ -296,7 +296,7 @@ function mergeUsageRaw(previous: any, next: any): any {
   return out;
 }
 
-/**
+/** [261205-r3qb6b-cuko-anthropic]
  * usage 归一成项目统一字段：
  *   input_tokens = 未命中输入 + 缓存读 + 缓存写（提示词总量）
  *   cache_read_tokens / cache_miss_tokens = 命中与未命中，供命中率复用
@@ -332,7 +332,7 @@ function streamErrorText(payload: any, fallback: string): string {
   return fallback || '未知错误';
 }
 
-/** Anthropic SSE：每条 data 是一个带 type 的 JSON 事件 */
+/** [261205-r3qb6b-cuko-anthropic] Anthropic SSE：每条 data 是一个带 type 的 JSON 事件；message_stop 或带 stop_reason 的 message_delta 才算正常结束 */
 export function createAnthropicStreamParser(
   onDelta?: (delta: string, thinkDelta: string) => void,
 ): AnthropicStreamParser {
@@ -438,7 +438,7 @@ export interface AnthropicFailureInput {
   now?: number;
 }
 
-/** 六类错误码；只有 RATE_LIMIT 与 SERVER 默认重试 */
+/** [261205-r3qb6b-cuko-anthropic] 六类错误码（决策 11）：AUTH / QUOTA / RATE_LIMIT / CONTEXT / INVALID / SERVER；只有后两类默认可重试 */
 export function classifyAnthropicFailure(input: AnthropicFailureInput): AnthropicFailure {
   const status = input.status;
   const type = String(input.type ?? '').trim().toLowerCase();
@@ -475,7 +475,7 @@ function positiveInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
 }
 
-/**
+/** [261205-r3qb6b-cuko-anthropic]
  * 兼容端点的模型列表兜底地址：DeepSeek 的 Anthropic 基址是 /anthropic，
  * 但模型列表在站点根 /models，不在 /anthropic/v1/models。
  */

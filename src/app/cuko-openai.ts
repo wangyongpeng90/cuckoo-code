@@ -15,7 +15,7 @@ import { createSseDecoder } from './cuko-run-protocol.js';
 export type CukoProtocol = 'cuko' | 'openai' | 'anthropic';
 export type SentRole = 'user' | 'assistant';
 
-/** Provider 协议归一化：openai / anthropic 各有专属实现，其他（空值、cuko、cuko-api）一律 cuko */
+/** [261205-r3qb6b-cuko-anthropic] Provider 协议归一化：openai / anthropic 各有专属实现，其他（空值、cuko、cuko-api）一律 cuko */
 export function normalizeProtocol(value: unknown): CukoProtocol {
   const v = String(value ?? '').trim().toLowerCase();
   if (v === 'openai') return 'openai';
