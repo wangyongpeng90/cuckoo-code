@@ -146,7 +146,9 @@ let freeRefreshedOnBoot = false;
 
 // [261202-cedcea] croli：OpenAI 兼容协议，provider 指向本地签名代理
 const CHAT_COMPLETIONS_PROVIDER_ID = 'cuckoo-free-api-model-chat-completions-api';
-const CHAT_COMPLETIONS_PROVIDER_NAME = 'Chat Completions API 版免费模型';
+// [261202-k7m2qd] provider id 沿用历史值（改 id 会连带库里模型行、面板路由、网关路径），
+// 协议早已切到 anthropic，显示名跟协议对齐
+const CHAT_COMPLETIONS_PROVIDER_NAME = 'Anthropic Messages API 版免费模型';
 // 改名前的单账号 croli provider：开机连同模型一起清掉，免得多拉里留一条没有模型的死条目
 const LEGACY_CROLI_PROVIDER_ID = 'cuckoo-free-api-model-croli';
 let chatCompletionsBooted = false;
@@ -160,15 +162,17 @@ async function ensureChatCompletionsProvider() {
   if (!db) return;
   try {
     const baseUrl = chatCompletionsProviderBase();
-    const row = db.prepare('SELECT base_url, protocol FROM cuko_providers WHERE id = ?').get(CHAT_COMPLETIONS_PROVIDER_ID) as any;
+    const row = db.prepare('SELECT name, base_url, protocol FROM cuko_providers WHERE id = ?').get(CHAT_COMPLETIONS_PROVIDER_ID) as any;
     if (!row) {
       await saveProvider(db, { id: CHAT_COMPLETIONS_PROVIDER_ID, name: CHAT_COMPLETIONS_PROVIDER_NAME, baseUrl, protocol: 'anthropic', authMode: 'bearer', apiKey: '', models: [] });
       return;
     }
-    if (String(row.base_url || '') === baseUrl && String(row.protocol || '') === 'anthropic') return;
+    // 名字也纳入同步：历史行还叫「Chat Completions API 版免费模型」，协议早就是 anthropic
+    const nameMatches = String(row.name || '') === CHAT_COMPLETIONS_PROVIDER_NAME;
+    if (String(row.base_url || '') === baseUrl && String(row.protocol || '') === 'anthropic' && nameMatches) return;
     // Cuko 只有走 Anthropic 协议才会发 thinking、也才收得到 thinking 块；地址仍指向本地签名代理
-    db.prepare('UPDATE cuko_providers SET base_url = ?, protocol = ?, auth_mode = ?, updated_at = ? WHERE id = ?')
-      .run(baseUrl, 'anthropic', 'bearer', nowLocalIso(), CHAT_COMPLETIONS_PROVIDER_ID);
+    db.prepare('UPDATE cuko_providers SET name = ?, base_url = ?, protocol = ?, auth_mode = ?, updated_at = ? WHERE id = ?')
+      .run(CHAT_COMPLETIONS_PROVIDER_NAME, baseUrl, 'anthropic', 'bearer', nowLocalIso(), CHAT_COMPLETIONS_PROVIDER_ID);
   } catch (e) {
     console.warn('[cuko] 初始化 croli provider 失败：' + String((e as any)?.message ?? e));
   }
@@ -178,7 +182,16 @@ async function ensureChatCompletionsProvider() {
  * [261202-cedcea] croli 的 /models 只给 id 和名字，不给能力。实测上游认 reasoning_effort、
  * 响应里回 reasoning_content，所以这里补一份档位；生图模型不补。
  */
-const CHAT_COMPLETIONS_LEVELS = ['low', 'medium', 'high', 'max'];
+// [261202-k7m2qd] 档位 → 上游预算（真值映射，与 Anthropic 官方档位语义一致）。
+// 命中思考与否由上游 auto-router 随机决定，与预算大小无因果关系（同期"未带参数"的请求也出过思考）；
+// 预算只决定「这次若出思考，给多少 token」。实测同配置连续请求结果不同，故保留 reasoningUnstable 提示。
+const CHAT_COMPLETIONS_LEVELS: Array<{ id: string; value: string }> = [
+  { id: 'off', value: '' },
+  { id: 'minimal', value: '1024' },
+  { id: 'low', value: '2048' },
+  { id: 'medium', value: '8192' },
+  { id: 'high', value: '16384' },
+];
 function applyReasoningMeta(db: any): void {
   try {
     const rows = db.prepare('SELECT model_id, api_meta FROM cuko_models WHERE provider_id = ?').all(CHAT_COMPLETIONS_PROVIDER_ID) as any[];
@@ -186,10 +199,13 @@ function applyReasoningMeta(db: any): void {
     for (const row of rows) {
       if (/seedream|image/i.test(String(row.model_id))) continue;
       const meta: any = parseMetaText(row.api_meta) || {};
-      if (meta.reasoningEnabled) continue;
+      // [261202-cedcea] 无条件覆盖：旧版本写进来的 reasoningLevels 没有 value 字段、且默认档位是 medium，
+      // 保留 meta.reasoningEnabled 的短路判断会让这些旧行永远不更新。api_meta 由本函数专管，覆盖安全。
       meta.reasoningEnabled = true;
-      meta.reasoningLevels = CHAT_COMPLETIONS_LEVELS.map((id) => ({ id }));
-      meta.defaultEffort = 'medium';
+      meta.reasoningLevels = CHAT_COMPLETIONS_LEVELS.map((l) => ({ ...l }));
+      meta.defaultEffort = 'high';
+      // 上游 croli 免费池思考命中不稳（auto-router 随机），UI 据此提示
+      meta.reasoningUnstable = true;
       stmt.run(JSON.stringify(meta), CHAT_COMPLETIONS_PROVIDER_ID, row.model_id);
     }
   } catch (e: any) {

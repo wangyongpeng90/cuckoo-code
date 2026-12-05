@@ -476,6 +476,11 @@ function ModelSelector({ providers, config, setConfig, disabled, onRefresh, effo
                   {l.id === activeEffort ? checkIcon : null}
                 </button>
               ))}
+              {(meta as any)?.reasoningUnstable ? (
+                <div className="border-t mt-0.5 px-2.5 pt-1.5 pb-0.5 text-[10px] leading-relaxed text-muted-foreground">
+                  思考由上游随机路由决定，选 High 也不保证本次返回；档位只决定出思考时用多少 token
+                </div>
+              ) : null}
             </div>
           )}
         </div>
@@ -1021,12 +1026,19 @@ function ChatApp() {
     }
   };
 
-  // 更新模型选择：空会话直接切；有历史消息先弹窗确认
+  // 更新模型选择：空会话直接切；有历史消息时，只有涉及 cuko 协议才弹窗确认
   const handleConfigUpdate = async (newConfig: Config) => {
     if (!newConfig || !newConfig.providerId || !newConfig.modelId) return;
     if (newConfig.providerId === config.providerId && newConfig.modelId === config.modelId) return;
+    // [261202-k7m2qd] 只有 cuko 协议需要历史压缩确认：
+    // - cuko 走 capy 设备隧道，会话状态在服务端，切模型时要「重建上下文」
+    // - openai / anthropic 是无状态 API，每次请求天然带完整历史，直接切即可
+    // 触发条件：当前或目标任一为 cuko（进出 cuko 都需要提示用户）
+    const currentProtocol = providers.find((p) => p.id === config.providerId)?.protocol;
+    const targetProtocol = providers.find((p) => p.id === newConfig.providerId)?.protocol;
+    const involvesCuko = currentProtocol === 'cuko' || targetProtocol === 'cuko';
     // 系统提示词留档不算「对话」，只有真正的消息才触发压缩确认
-    if (messages.some((m) => m.role !== 'system')) {
+    if (involvesCuko && messages.some((m) => m.role !== 'system')) {
       setPendingModelSwitch(newConfig);
       return;
     }

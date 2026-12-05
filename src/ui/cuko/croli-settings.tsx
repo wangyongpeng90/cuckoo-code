@@ -25,6 +25,8 @@ export interface CroliSettingsPanelProps {
   onDone?: () => void;
 }
 
+// [261202-k7m2qd] 官网邀请注册链接：奖励规则见官网，这里只负责把用户送过去
+const SIGNUP_URL = 'https://www.croli.net/?code=DLKSJGP9Z8';
 const box = 'border-border/60 rounded-lg border';
 const smallBtn = 'border-border text-foreground hover:bg-muted h-8 rounded-md border bg-transparent px-3 text-xs transition-colors disabled:opacity-50';
 
@@ -38,6 +40,7 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [copied, setCopied] = useState(false);
   const poll = useRef<any>(null);
 
   const load = async () => {
@@ -49,6 +52,17 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
 
   const refreshModels = async () => {
     try { await (window as any).cukoAPI.croliRefresh(); } catch { /* ignore */ }
+  };
+
+  // [261202-k7m2qd] 复制邀请注册链接：和 system-prompt-dialog 同一套做法
+  const copySignupUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(SIGNUP_URL);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setErr('复制失败，请手动选中链接复制');
+    }
   };
 
   useEffect(() => { void load(); }, []);
@@ -120,7 +134,23 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
       <section className={box}>
         <div className="flex items-center justify-between border-b px-3 py-2">
           <span className="text-xs font-medium text-foreground">账号（{accounts.length}）</span>
-          <button type="button" onClick={() => void startLogin()} disabled={busy} className={smallBtn}>{busy ? '等待授权…' : '登录 croli'}</button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void copySignupUrl()}
+              className="text-muted-foreground hover:text-foreground text-[11px] transition-colors"
+            >{copied ? '已复制' : '复制链接'}</button>
+            <a
+              href={SIGNUP_URL}
+              onClick={(e) => {
+                // 主窗口 setWindowOpenHandler 一律 deny，必须显式走系统浏览器
+                e.preventDefault();
+                void (window as any).shellAPI?.openExternal?.(SIGNUP_URL);
+              }}
+              className="text-primary text-[11px] hover:underline"
+            >注册新账号（额外获得 1000 积分）</a>
+            <button type="button" onClick={() => void startLogin()} disabled={busy} className={smallBtn}>{busy ? '等待授权…' : '登录 croli'}</button>
+          </div>
         </div>
         {accounts.length === 0 ? (
           <div className="text-muted-foreground p-3 text-[11px]">还没有账号。点右上的「登录 croli」，在浏览器里授权一次就会加进来。</div>

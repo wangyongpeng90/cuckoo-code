@@ -843,6 +843,8 @@ export interface ModelMeta {
   reasoningEnabled?: boolean;
   reasoningLevels?: ReasoningLevel[];
   defaultEffort?: string;
+  /** [261202-k7m2qd] 上游思考命中率不稳定（croli 免费池），UI 据此加灰字提示 */
+  reasoningUnstable?: boolean;
 }
 
 export const OFF_EFFORT = 'off';

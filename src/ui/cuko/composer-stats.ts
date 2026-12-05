@@ -98,6 +98,8 @@ export interface ReasoningMetaLike {
   reasoningEnabled?: boolean;
   reasoningLevels?: ReasoningLevelLike[] | null;
   defaultEffort?: string | null;
+  /** [261202-k7m2qd] 上游思考命中率不稳定时为 true，UI 据此加灰字提示 */
+  reasoningUnstable?: boolean;
 }
 
 // 模型可选的档位（与 cuko-openai.ts 的 levelsOf 相同）：没开总开关返回空数组

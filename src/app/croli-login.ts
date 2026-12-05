@@ -8,7 +8,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { shell } from 'electron';
-import { decodeJwt, toTokenSet, upsertCroliAccount } from './croli-account.js';
+import { decodeJwt, listCroliAccounts, toTokenSet, upsertCroliAccount } from './croli-account.js';
 
 const ISSUER = 'https://clerk.croli.net';
 const CLIENT_ID = 'znV4SkcUsY1AektQ';
@@ -144,6 +144,9 @@ export async function startCroliLogin(dir: string): Promise<{ ok: boolean; url?:
       authUrl.searchParams.set('scope', SCOPE);
       authUrl.searchParams.set('code_challenge', challenge);
       authUrl.searchParams.set('code_challenge_method', 'S256');
+      // [261202-k7m2qd] 已有账号时强制重新认证：系统浏览器若残留旧账号的 Clerk 登录态，
+      // 授权页会跳过登录表单直接复用旧账号，永远加不了第二个。首次登录（0 账号）不加。
+      if (listCroliAccounts(dir).length > 0) authUrl.searchParams.set('prompt', 'login');
       state = { step: 'waiting', message: '等待你在浏览器里登录' };
       try {
         await shell.openExternal(authUrl.toString());
