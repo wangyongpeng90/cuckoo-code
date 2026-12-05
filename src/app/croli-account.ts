@@ -369,6 +369,8 @@ export interface CroliCredits {
   alias?: string;
   balance?: number;
   trial?: CroliCreditsTrial | null;
+  /** [261202-k7m2qd] 从 ledger 里找到的「客户端登录奖励」一次性记录；未领取过则 null */
+  clientLoginBonus?: { credits: number; createdAt: string } | null;
 }
 
 export async function fetchCroliCredits(accountId?: string, dir = dataDir): Promise<CroliCredits> {
@@ -399,8 +401,219 @@ export async function fetchCroliCredits(accountId?: string, dir = dataDir): Prom
       remainingResets: Number(t.remainingResets) || 0,
       nextResetAt: typeof t.nextResetAt === 'string' ? t.nextResetAt : null,
     } : null;
-    return { ok: true, accountId: account.id, alias: account.alias, balance: json.balance, trial };
+    // [261202-k7m2qd] 顺带从 ledger 找一下 client_login_bonus 一次性记录（失败不影响主流程）
+    let clientLoginBonus: { credits: number; createdAt: string } | null = null;
+    try {
+      const lr = await fetch(CREDITS_BASE + '/v1/account/ledger?limit=50', {
+        headers: { Authorization: 'Bearer ' + fresh.accessToken, Accept: 'application/json' },
+      });
+      if (lr.ok) {
+        const ledger: any = await lr.json().catch(() => null);
+        const items = Array.isArray(ledger?.items) ? ledger.items
+          : Array.isArray(ledger?.data) ? ledger.data
+          : Array.isArray(ledger) ? ledger : null;
+        const hit = items ? items.find((it: any) => it && it.reason === 'client_login_bonus') : null;
+        if (hit) clientLoginBonus = { credits: Number(hit.creditsDelta) || 0, createdAt: String(hit.createdAt || '') };
+      }
+    } catch { /* 明细拉不到就不显示这一行 */ }
+    return { ok: true, accountId: account.id, alias: account.alias, balance: json.balance, trial, clientLoginBonus };
   } catch (e: any) {
     return { ok: false, accountId: account.id, alias: account.alias, error: String(e?.message ?? e) };
   }
 }
+
+/** [261202-k7m2qd] 补领客户端登录奖励（+500）：调用 POST /credits/v1/account/bootstrap。
+ *  服务端语义是「账号首次与客户端握手」时发一次，因此对未领过的账号有效，已领过的返回 already=true。
+ *  实测：新账号调用后立即到账 +500；老账号（已领过）调用后余额不变、返回 already=true。
+ */
+export interface CroliClaimBonusResult {
+  ok: boolean;
+  error?: string;
+  already?: boolean;
+  credits?: number;
+  balance?: number;
+}
+
+export async function claimClientLoginBonus(accountId?: string, dir = dataDir): Promise<CroliClaimBonusResult> {
+  const accounts = listCroliAccounts(dir);
+  if (accounts.length === 0) return { ok: false, error: '还没有 croli 账号' };
+  const account = (accountId && accounts.find((a) => a.id === accountId)) || accounts[0];
+  try {
+    const fresh = await freshAccount(dir, account);
+    const res = await fetch(CREDITS_BASE + '/v1/account/bootstrap', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + fresh.accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      return { ok: false, error: 'HTTP ' + res.status + ' ' + text.slice(0, 160) };
+    }
+    let json: any = null;
+    try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+    const before = json && typeof json.balance === 'number' ? json.balance : null;
+    // bootstrap 对「已领过」与「刚领到」返回体不区分，需要再查一次 ledger 判断是否新增了 client_login_bonus
+    const lr = await fetch(CREDITS_BASE + '/v1/account/ledger?limit=10', {
+      headers: { Authorization: 'Bearer ' + fresh.accessToken, Accept: 'application/json' },
+    });
+    let already = true;
+    let credits = 0;
+    if (lr.ok) {
+      const ledger: any = await lr.json().catch(() => null);
+      const items = Array.isArray(ledger?.items) ? ledger.items
+        : Array.isArray(ledger?.data) ? ledger.data
+        : Array.isArray(ledger) ? ledger : [];
+      const hit = items.find((it: any) => it && it.reason === 'client_login_bonus');
+      if (hit) {
+        const ageMs = Date.now() - new Date(String(hit.createdAt || '')).getTime();
+        // 5 分钟内到账视为本次触发；否则视为历史已领
+        if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 5 * 60 * 1000) {
+          already = false;
+          credits = Number(hit.creditsDelta) || 0;
+        }
+      }
+    }
+    // 再查一次余额，返回最新值给 UI 刷新
+    let balance: number | undefined = before === null ? undefined : before;
+    try {
+      const br = await fetch(CREDITS_BASE + '/v1/account/balance', {
+        headers: { Authorization: 'Bearer ' + fresh.accessToken, Accept: 'application/json' },
+      });
+      if (br.ok) {
+        const bj: any = await br.json().catch(() => null);
+        if (bj && typeof bj.balance === 'number') balance = bj.balance;
+      }
+    } catch { /* 拿不到就用 bootstrap 返回值 */ }
+    return { ok: true, already, credits, balance };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message ?? e) };
+  }
+}
+
+
+/** [261202-k7m2qd] croli 签到任务（从 /v1/ops/home 里抽 daily-checkin 这一条） */
+export interface CroliCheckinTask {
+  taskId: number | null;
+  status: string;
+  claimed: boolean;
+  periodKey: string | null;
+  periodEndsAt: string | null;
+  credits: number;
+  streak: { current: number; longest: number; nextBonusAt: number | null; nextBonusCredits: number | null } | null;
+}
+
+export interface CroliOpsHome {
+  ok: boolean;
+  error?: string;
+  accountId?: string;
+  alias?: string;
+  checkin?: CroliCheckinTask | null;
+}
+
+export interface CroliCheckinResult {
+  ok: boolean;
+  error?: string;
+  credits?: number;
+  already?: boolean;
+  checkin?: CroliCheckinTask | null;
+}
+
+/** 从 /v1/ops/home 里抽签到任务：programs[].key === "daily-checkin" 的 tasks[0] */
+function extractCheckin(home: any): CroliCheckinTask | null {
+  if (!home || !Array.isArray(home.programs)) return null;
+  for (const prog of home.programs) {
+    if (!prog || String(prog.key) !== 'daily-checkin') continue;
+    if (!Array.isArray(prog.tasks) || prog.tasks.length === 0) continue;
+    const t = prog.tasks[0];
+    if (!t || typeof t !== 'object') return null;
+    const ms = Array.isArray(t.milestones) && t.milestones[0] ? t.milestones[0] : null;
+    const streak = t.streak && typeof t.streak === 'object' ? t.streak : null;
+    return {
+      taskId: typeof t.id === 'number' ? t.id : null,
+      status: String(t.status || ''),
+      claimed: String(t.status || '') === 'claimed',
+      periodKey: typeof t.periodKey === 'string' ? t.periodKey : null,
+      periodEndsAt: typeof t.periodEndsAt === 'string' ? t.periodEndsAt : null,
+      credits: ms && typeof ms.credits === 'number' ? ms.credits : 100,
+      streak: streak ? {
+        current: Number(streak.current) || 0,
+        longest: Number(streak.longest) || 0,
+        nextBonusAt: Number(streak.nextBonusAt) || null,
+        nextBonusCredits: Number(streak.nextBonusCredits) || null,
+      } : null,
+    };
+  }
+  return null;
+}
+
+/** [261202-k7m2qd] 拉 /v1/ops/home，返回签到任务状态。认 Clerk access_token（不是 csk）。 */
+export async function fetchCroliOpsHome(accountId?: string, dir = dataDir): Promise<CroliOpsHome> {
+  const accounts = listCroliAccounts(dir);
+  if (accounts.length === 0) return { ok: false, error: '还没有 croli 账号' };
+  const account = (accountId && accounts.find((a) => a.id === accountId)) || accounts[0];
+  try {
+    const fresh = await freshAccount(dir, account);
+    const res = await fetch(CREDITS_BASE + '/v1/ops/home', {
+      headers: { Authorization: 'Bearer ' + fresh.accessToken, Accept: 'application/json' },
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      return { ok: false, accountId: account.id, alias: account.alias, error: 'HTTP ' + res.status + ' ' + text.slice(0, 160) };
+    }
+    let json: any = null;
+    try { json = JSON.parse(text); } catch { return { ok: false, accountId: account.id, alias: account.alias, error: 'ops/home 返回不是 JSON' }; }
+    return { ok: true, accountId: account.id, alias: account.alias, checkin: extractCheckin(json) };
+  } catch (e: any) {
+    return { ok: false, accountId: account.id, alias: account.alias, error: String(e?.message ?? e) };
+  }
+}
+
+/** [261202-k7m2qd] 执行签到：先查 status，已签直接返回 already=true；未签才 POST /v1/ops/checkin。
+ *  幂等：同一账号同一天调多次只有第一次真的签。 */
+export async function doCroliCheckin(accountId?: string, dir = dataDir): Promise<CroliCheckinResult> {
+  const accounts = listCroliAccounts(dir);
+  if (accounts.length === 0) return { ok: false, error: '还没有 croli 账号' };
+  const account = (accountId && accounts.find((a) => a.id === accountId)) || accounts[0];
+  try {
+    const home = await fetchCroliOpsHome(account.id, dir);
+    if (!home.ok) return { ok: false, error: home.error, checkin: null };
+    const task = home.checkin;
+    if (!task || task.taskId === null) return { ok: false, error: '上游没有返回签到任务', checkin: null };
+    if (task.claimed) return { ok: true, already: true, credits: 0, checkin: task };
+    const fresh = await freshAccount(dir, account);
+    const res = await fetch(CREDITS_BASE + '/v1/ops/checkin', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + fresh.accessToken, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: task.taskId }),
+    });
+    const text = await res.text();
+    if (!res.ok) return { ok: false, error: 'HTTP ' + res.status + ' ' + text.slice(0, 160), checkin: task };
+    let json: any = null;
+    try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+    const credits = Number(json?.credits ?? json?.autoGrantedCredits ?? json?.reward ?? task.credits) || task.credits;
+    // 重读一次 home 拿最新状态（streak / remainingResets 会变）
+    const after = await fetchCroliOpsHome(account.id, dir).catch(() => null);
+    return { ok: true, credits, checkin: after?.checkin ?? task };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message ?? e) };
+  }
+}
+
+/** [261202-k7m2qd] 应用启动后延迟调用：对每个 croli 账号先查 home，未签才签一次。
+ *  单个账号失败只打日志，不影响其它账号；函数本身不抛异常。 */
+export async function autoCheckinAll(dir = dataDir): Promise<void> {
+  const accounts = listCroliAccounts(dir);
+  if (accounts.length === 0) return;
+  for (const account of accounts) {
+    try {
+      const home = await fetchCroliOpsHome(account.id, dir);
+      if (!home.ok || !home.checkin) continue;
+      if (home.checkin.claimed) continue;
+      const r = await doCroliCheckin(account.id, dir);
+      if (!r.ok) console.warn('[cuko] croli 自动签到失败（' + account.alias + '）：' + String(r.error ?? ''));
+    } catch (e: any) {
+      console.warn('[cuko] croli 自动签到异常（' + account.alias + '）：' + String(e?.message ?? e));
+    }
+  }
+}
+

@@ -44,9 +44,15 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
   // [261202-k7m2qd] 每账号一份积分概要；loading 单独一份避免整个面板闪
   const [credits, setCredits] = useState<Record<string, any>>({});
   const [creditsLoading, setCreditsLoading] = useState<Record<string, boolean>>({});
+  // [261202-k7m2qd] 每个账号一份签到状态（ops/home 里 daily-checkin 那一条）
+  const [checkin, setCheckin] = useState<Record<string, any>>({});
+  const [checkinBusy, setCheckinBusy] = useState<Record<string, boolean>>({});
+  // [261202-k7m2qd] 补领客户端登录奖励：点一下 POST /bootstrap，已领过的返回 already
+  const [claimBusy, setClaimBusy] = useState<Record<string, boolean>>({});
   const poll = useRef<any>(null);
   // 已拉过积分的账号（避免 status 每次刷新都重拉所有账号）
   const creditsLoaded = useRef<Set<string>>(new Set());
+  const checkinLoaded = useRef<Set<string>>(new Set());
 
   const load = async () => {
     try {
@@ -74,6 +80,53 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
     }
   };
 
+  // [261202-k7m2qd] 拉单个账号的签到状态；force=false 时拉过就跳过
+  const loadCheckin = async (id: string, force = false) => {
+    if (!force && checkinLoaded.current.has(id)) return;
+    try {
+      const r = await (window as any).cukoAPI.croliOpsHome(id);
+      setCheckin((prev) => ({ ...prev, [id]: r }));
+      checkinLoaded.current.add(id);
+    } catch (e: any) {
+      setCheckin((prev) => ({ ...prev, [id]: { ok: false, error: String(e?.message ?? e) } }));
+    }
+  };
+
+  // [261202-k7m2qd] 手动签到；成功后刷新积分和签到状态
+  const handleCheckin = async (id: string) => {
+    setCheckinBusy((prev) => ({ ...prev, [id]: true }));
+    try {
+      const r = await (window as any).cukoAPI.croliCheckin(id);
+      if (!r || !r.ok) setErr(String(r?.error ?? '签到失败'));
+      await loadCheckin(id, true);
+      await loadCredits(id, true);
+    } catch (e: any) {
+      setErr(String(e?.message ?? e));
+    } finally {
+      setCheckinBusy((prev) => ({ ...prev, [id]: false }));
+    }
+  };
+
+  // [261202-k7m2qd] 补领客户端登录奖励：POST /bootstrap，成功后刷新积分
+  const handleClaimClientLogin = async (id: string) => {
+    setClaimBusy((prev) => ({ ...prev, [id]: true }));
+    try {
+      const r = await (window as any).cukoAPI.croliClaimClientLogin(id);
+      if (!r || !r.ok) {
+        setErr(String(r?.error ?? '补领失败'));
+      } else if (r.already) {
+        setMsg('该账号已领取过客户端登录奖励');
+      } else {
+        setMsg('已补领客户端登录奖励 +' + (r.credits || 500));
+      }
+      await loadCredits(id, true);
+    } catch (e: any) {
+      setErr(String(e?.message ?? e));
+    } finally {
+      setClaimBusy((prev) => ({ ...prev, [id]: false }));
+    }
+  };
+
   // [261202-k7m2qd] 复制邀请注册链接：和 system-prompt-dialog 同一套做法
   const copySignupUrl = async () => {
     try {
@@ -90,7 +143,10 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
   const idsKey = (status?.accounts || []).map((a) => a.id).join(',');
   useEffect(() => {
     if (!idsKey) return;
-    for (const id of idsKey.split(',')) void loadCredits(id);
+    for (const id of idsKey.split(',')) {
+      void loadCredits(id);
+      void loadCheckin(id);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idsKey]);
   useEffect(() => () => { if (poll.current) clearInterval(poll.current); }, []);
@@ -214,19 +270,68 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
                     const resetText = trial && trial.active && trial.nextResetAt
                       ? (() => { try { return new Date(trial.nextResetAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 重置'; } catch { return ''; } })()
                       : '';
+                    const clb = c.clientLoginBonus;
+                    const clbDate = clb && clb.createdAt
+                      ? (() => { try { return new Date(clb.createdAt).toLocaleDateString('zh-CN'); } catch { return ''; } })()
+                      : '';
+                    return (
+                      <>
+                        <div className="text-foreground mt-0.5 flex items-center gap-2 text-[11px]">
+                          <span>
+                            总积分 {Number(c.balance).toLocaleString()}
+                            {trialText ? ' · ' + trialText : ''}
+                            {resetText ? ' · ' + resetText : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void loadCredits(row.id, true)}
+                            disabled={!!loading}
+                            className="text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
+                          >{loading ? '刷新中…' : '刷新'}</button>
+                        </div>
+                        {clb ? (
+                          <div className="text-muted-foreground mt-0.5 text-[11px]">
+                            已领取客户端登录奖励 +{Number(clb.credits).toLocaleString()}{clbDate ? '（' + clbDate + '）' : ''}
+                          </div>
+                        ) : (
+                          <div className="text-foreground mt-0.5 flex items-center gap-2 text-[11px]">
+                            <span>客户端登录奖励（+500）尚未领取</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleClaimClientLogin(row.id)}
+                              disabled={!!claimBusy[row.id]}
+                              className="text-primary hover:underline disabled:opacity-50"
+                            >{claimBusy[row.id] ? '补领中…' : '补领 +500'}</button>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                  {(() => {
+                    const r = checkin[row.id];
+                    if (!r || !r.ok || !r.checkin) return null;
+                    const t = r.checkin;
+                    const streakText = t.streak && t.streak.current > 0 ? ' · 连续 ' + t.streak.current + ' 天' : '';
+                    const nextBonusText = t.streak && !t.claimed && t.streak.nextBonusAt
+                      ? ' · 第 ' + t.streak.nextBonusAt + ' 天额外 +' + t.streak.nextBonusCredits
+                      : '';
+                    if (t.claimed) {
+                      return (
+                        <div className="text-muted-foreground mt-0.5 text-[11px]">
+                          今日已签到{streakText}（+{t.credits} 积分）
+                        </div>
+                      );
+                    }
+                    const busy = !!checkinBusy[row.id];
                     return (
                       <div className="text-foreground mt-0.5 flex items-center gap-2 text-[11px]">
-                        <span>
-                          总积分 {Number(c.balance).toLocaleString()}
-                          {trialText ? ' · ' + trialText : ''}
-                          {resetText ? ' · ' + resetText : ''}
-                        </span>
+                        <span>今日未签到{streakText}{nextBonusText}</span>
                         <button
                           type="button"
-                          onClick={() => void loadCredits(row.id, true)}
-                          disabled={!!loading}
-                          className="text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
-                        >{loading ? '刷新中…' : '刷新'}</button>
+                          onClick={() => void handleCheckin(row.id)}
+                          disabled={busy}
+                          className="text-primary hover:underline disabled:opacity-50"
+                        >{busy ? '签到中…' : '签到 +' + t.credits}</button>
                       </div>
                     );
                   })()}

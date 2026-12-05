@@ -23,7 +23,7 @@ import type { AnthropicAuthMode } from '../cuko-anthropic.js';
 import type { CukoProtocol } from '../cuko-openai.js';
 import { connectAccount } from '../capy-account.js';
 import { applyProxy, checkEgress, egressFetch, loadProxy, readSystemProxy } from '../capy-egress.js';
-import { croliStatus, fetchCroliCredits, removeCroliAccount, setCroliDataDir } from '../croli-account.js';
+import { autoCheckinAll, claimClientLoginBonus, croliStatus, doCroliCheckin, fetchCroliCredits, fetchCroliOpsHome, removeCroliAccount, setCroliDataDir } from '../croli-account.js';
 import { getLoginState, startCroliLogin } from '../croli-login.js';
 import { setHttpTransport } from '../../gateway/backends/capy/client.js';
 import { gatewayBaseUrl, setGatewayPort } from '../../gateway/endpoint.js';
@@ -287,11 +287,19 @@ function ensureFreeProvider(): void {
  * 网关启动成功后由 entry 调用：把最终端口写进注册表，并立刻校验/同步内置 provider。
  * 端口要到 listen 成功才确定（3100 被占则 +1），不能只靠打开窗口时那一次 ensureFreeProvider。
  */
+/** [261202-k7m2qd] 启动自动签到只排一次（多个入口都会调 syncFreeProviderPort） */
+let autoCheckinBooted = false;
+
 export function syncFreeProviderPort(port: number): void {
   if (!Number.isInteger(port) || port <= 0) return;
   setGatewayPort(port);
   freeRefreshedOnBoot = false;
   ensureFreeProvider();
+  // [261202-k7m2qd] 启动后 10 秒自动签到一次：先 GET /ops/home，未签才 POST，已签的跳过
+  if (!autoCheckinBooted) {
+    autoCheckinBooted = true;
+    setTimeout(() => { void autoCheckinAll(capyDataDir()); }, 10000);
+  }
 }
 
 /** [261202-cedcea] 拉一次内置网关的模型目录，写进「Cuckoo 免费模型」这条 provider。 */
@@ -335,6 +343,9 @@ ipcMain.handle('cuko:croli-login-start', () => startCroliLogin(capyDataDir()));
 ipcMain.handle('cuko:croli-login-status', () => getLoginState());
 ipcMain.handle('cuko:croli-status', () => croliStatus());
 ipcMain.handle('cuko:croli-credits', (_event: any, id?: string) => fetchCroliCredits(id ? String(id) : undefined, capyDataDir()));
+ipcMain.handle('cuko:croli-ops-home', (_event: any, id?: string) => fetchCroliOpsHome(id ? String(id) : undefined, capyDataDir()));
+ipcMain.handle('cuko:croli-claim-client-login', (_event: any, id?: string) => claimClientLoginBonus(id ? String(id) : undefined, capyDataDir()));
+ipcMain.handle('cuko:croli-checkin', (_event: any, id?: string) => doCroliCheckin(id ? String(id) : undefined, capyDataDir()));
 ipcMain.handle('cuko:croli-refresh', async () => {
   await ensureChatCompletionsProvider();
   await refreshChatCompletionsProvider();
