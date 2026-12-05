@@ -129,7 +129,8 @@ export type ReasoningUnsupported = 'protocol' | 'model' | null;
 
 // 推理等级为什么不能选：不是 OpenAI 协议 → protocol；OpenAI 但模型没开推理档位 → model；能选 → null
 export function reasoningUnsupportedReason(protocol: string | null | undefined, meta: ReasoningMetaLike | null | undefined): ReasoningUnsupported {
-  if (String(protocol == null ? '' : protocol).trim().toLowerCase() !== 'openai') return 'protocol';
+  const p = String(protocol == null ? '' : protocol).trim().toLowerCase();
+  if (p !== 'openai' && p !== 'anthropic') return 'protocol';
   return reasoningLevelsOf(meta).length > 0 ? null : 'model';
 }
 

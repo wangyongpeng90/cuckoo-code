@@ -20,7 +20,7 @@ interface RequestLogEntry {
   model: string;
   url: string;
   type?: string;
-  protocol?: 'cuko' | 'openai';
+  protocol?: 'cuko' | 'openai' | 'anthropic';
   attempt?: number;
   maxAttempts?: number;
   inputCount: number;
@@ -106,9 +106,9 @@ const usageText = (usage: any) => {
 const retryText = (entry: RequestLogEntry) =>
   entry.attempt && entry.attempt > 1 ? ' · 第 ' + entry.attempt + '/' + (entry.maxAttempts || entry.attempt) + ' 次' : '';
 
-/** OpenAI 协议：本轮新增的条数 / 字数 */
+/** 重放协议（OpenAI / Anthropic）：本轮新增的条数 / 字数 */
 const newText = (entry: RequestLogEntry) =>
-  entry.protocol === 'openai' && typeof entry.inputNewCount === 'number'
+  (entry.protocol === 'openai' || entry.protocol === 'anthropic') && typeof entry.inputNewCount === 'number'
     ? '（本轮 +' + entry.inputNewCount + ' 项 / +' + (entry.inputNewChars ?? 0) + ' 字）'
     : '';
 
@@ -300,13 +300,13 @@ export const RequestLogDialog: React.FC<RequestLogDialogProps> = ({ onClose }) =
                       </span>
                       {entry.protocol && (
                         <span className="text-muted-foreground w-12 shrink-0 text-center text-[10px]">
-                          {entry.protocol === 'openai' ? 'OpenAI' : 'Cuko'}
+                          {entry.protocol === 'openai' ? 'OpenAI' : entry.protocol === 'anthropic' ? 'Claude' : 'Cuko'}
                         </span>
                       )}
                       <span className={'w-10 shrink-0 ' + statusClass(entry)}>{statusLabel(entry)}</span>
                       <span className="min-w-0 flex-1 truncate">
                         {entry.model}
-                        {entry.protocol !== 'openai' && entry.type ? ' · type=' + entry.type : ''}
+                        {(entry.protocol === 'cuko' || !entry.protocol) && entry.type ? ' · type=' + entry.type : ''}
                         {retryText(entry)}
                         {entry.httpStatus ? ' · HTTP ' + entry.httpStatus : ''}
                       </span>

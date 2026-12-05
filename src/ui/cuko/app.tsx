@@ -1733,7 +1733,10 @@ function ChatApp() {
   };
 
   const attachmentAdapter = useMemo(
-    () => createCukoAttachmentAdapter(() => (providers.find((p) => p.id === config.providerId)?.protocol === 'openai' ? 'openai' : 'cuko')),
+    () => createCukoAttachmentAdapter(() => {
+      const protocol = providers.find((p) => p.id === config.providerId)?.protocol;
+      return protocol === 'openai' || protocol === 'anthropic' ? 'openai' : 'cuko';
+    }),
     [providers, config.providerId],
   );
   const runtime = useExternalStoreRuntime({
@@ -1770,7 +1773,7 @@ function ChatApp() {
   const composerProvider = providers.find((p) => p.id === config.providerId);
   const composerModel = composerProvider ? composerProvider.models.find((m) => m.id === config.modelId) : undefined;
   let usageView: ComposerUsageView | null = null;
-  if (composerProvider && composerProvider.protocol === 'openai') {
+  if (composerProvider && (composerProvider.protocol === 'openai' || composerProvider.protocol === 'anthropic')) {
     const usages = messages.map((m) => m.usage as unknown);
     const totals = sessionCacheTotals(usages);
     const composerMeta = composerModel ? composerModel.meta : undefined;

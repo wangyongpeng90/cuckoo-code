@@ -225,7 +225,7 @@ function initDatabase(userDataDir: string): DatabaseSync {
   // 会话级思考强度
   ensureColumns('cuko_sessions', [['reasoning_effort', 'TEXT']]);
   // Provider：额外请求参数 / 推理强度字段名 / 关闭思考参数（JSON 文本）
-  ensureColumns('cuko_providers', [['extra_params', 'TEXT'], ['reasoning_field', 'TEXT'], ['disable_reasoning_params', 'TEXT']]);
+  ensureColumns('cuko_providers', [['extra_params', 'TEXT'], ['reasoning_field', 'TEXT'], ['disable_reasoning_params', 'TEXT'], ['auth_mode', 'TEXT']]);
   // 模型：接口返回的信息 / 用户修改 / 来源（api | manual）/ 最近一次刷新接口是否返回
   ensureColumns('cuko_models', [['api_meta', 'TEXT'], ['user_meta', 'TEXT'], ['source', "TEXT DEFAULT 'api'"], ['listed', 'INTEGER DEFAULT 1']]);
 

@@ -17,6 +17,9 @@ import { nowLocalIso } from '../../infra/time.js';
 import { splitPromptByH1 } from '../cuko-run-protocol.js';
 import { attachmentsRoot, readAttachmentBase64, removeSessionAttachments } from '../cuko-attachments.js';
 import { normalizeProtocol, joinApiUrl, parseJsonObjectParam, parseModelList, guessProtocolFromModelList, listedToApiMeta, effectiveModelMeta, resolveEffortAfterSwitch } from '../cuko-openai.js';
+import { anthropicUrl, buildAnthropicListHeaders, builtinAnthropicMeta, normalizeAuthMode, parseAnthropicModelList } from '../cuko-anthropic.js';
+import type { AnthropicAuthMode } from '../cuko-anthropic.js';
+import type { CukoProtocol } from '../cuko-openai.js';
 import type { ProtocolGuess } from '../cuko-openai.js';
 import type { ListedModel } from '../cuko-openai.js';
 import { getEncryptionStatus, encryptSecret, decryptSecret, isEncryptedSecret, readProviderSecret, maskSecret, migratePlaintextSecrets } from '../secrets.js';
@@ -90,8 +93,33 @@ function modelRowToUi(m: any): any {
  * 请求 GET {baseUrl}/v1/models（地址末尾已有 /v1 时不重复），解析标准字段 + 扩展字段。
  * 顺带推断协议（只用于界面提示，猜错不影响任何配置）。
  */
-async function requestModelList(baseUrl: string, apiKey: string | null): Promise<{ listed: ListedModel[]; protocolGuess: ProtocolGuess }> {
+async function requestModelList(baseUrl: string, apiKey: string | null, protocol: CukoProtocol = 'cuko', authMode: AnthropicAuthMode = 'both'): Promise<{ listed: ListedModel[]; protocolGuess: ProtocolGuess }> {
   const httpGet = createElectronHttpGet();
+  if (protocol === 'anthropic') {
+    const headers = buildAnthropicListHeaders(String(apiKey || ''), authMode);
+    const res = await httpGet({ url: anthropicUrl(baseUrl, '/models'), headers });
+    if (res.status !== 200) throw new Error('HTTP ' + res.status);
+    const text = res.body ? res.body.toString('utf-8') : '';
+    let json: any;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new Error('返回的不是 JSON');
+    }
+    const listed: ListedModel[] = parseAnthropicModelList(json).map((m) => {
+      const builtin = builtinAnthropicMeta(m.id);
+      const out: ListedModel = { id: m.id };
+      if (m.name) out.name = m.name;
+      const contextWindow = m.contextWindow ?? builtin?.contextWindow;
+      if (contextWindow) out.contextWindow = contextWindow;
+      const maxOutput = m.maxTokens ?? builtin?.maxTokens;
+      if (maxOutput) out.maxOutputTokens = maxOutput;
+      if (builtin?.reasoningLevels) out.reasoningLevels = builtin.reasoningLevels;
+      if (builtin?.defaultEffort) out.defaultEffort = builtin.defaultEffort;
+      return out;
+    });
+    return { listed, protocolGuess: null };
+  }
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
   const res = await httpGet({ url: joinApiUrl(baseUrl, '/v1/models'), headers });
@@ -217,6 +245,7 @@ export function registerCukoIpc(): void {
           apiKeyMask: masked,
           apiKeyReadable: readable,
           protocol: normalizeProtocol(p.protocol),
+          authMode: normalizeAuthMode(p.auth_mode),
           extraParams: p.extra_params || '',
           reasoningField: p.reasoning_field || '',
           disableReasoningParams: p.disable_reasoning_params || '',
@@ -232,6 +261,7 @@ export function registerCukoIpc(): void {
     if (!db) return { success: false, error: 'Database unavailable' };
     if (!provider || !provider.id) return { success: false, error: '缺少 Provider ID' };
     const protocol = normalizeProtocol(provider.protocol);
+    const authMode = normalizeAuthMode(provider.authMode);
     const extraText = String(provider.extraParams || '').trim();
     const disableText = String(provider.disableReasoningParams || '').trim();
     const fieldText = String(provider.reasoningField || '').trim();
@@ -274,15 +304,15 @@ export function registerCukoIpc(): void {
       const existing = db.prepare('SELECT id FROM cuko_providers WHERE id = ?').get(provider.id);
       if (existing) {
         if (storedKey === undefined) {
-          db.prepare('UPDATE cuko_providers SET name = ?, base_url = ?, protocol = ?, extra_params = ?, reasoning_field = ?, disable_reasoning_params = ?, updated_at = ? WHERE id = ?')
-            .run(provider.name, provider.baseUrl, protocol, extraText || null, fieldText || null, disableText || null, now, provider.id);
+          db.prepare('UPDATE cuko_providers SET name = ?, base_url = ?, protocol = ?, auth_mode = ?, extra_params = ?, reasoning_field = ?, disable_reasoning_params = ?, updated_at = ? WHERE id = ?')
+            .run(provider.name, provider.baseUrl, protocol, authMode, extraText || null, fieldText || null, disableText || null, now, provider.id);
         } else {
-          db.prepare('UPDATE cuko_providers SET name = ?, base_url = ?, api_key = ?, protocol = ?, extra_params = ?, reasoning_field = ?, disable_reasoning_params = ?, updated_at = ? WHERE id = ?')
-            .run(provider.name, provider.baseUrl, storedKey, protocol, extraText || null, fieldText || null, disableText || null, now, provider.id);
+          db.prepare('UPDATE cuko_providers SET name = ?, base_url = ?, api_key = ?, protocol = ?, auth_mode = ?, extra_params = ?, reasoning_field = ?, disable_reasoning_params = ?, updated_at = ? WHERE id = ?')
+            .run(provider.name, provider.baseUrl, storedKey, protocol, authMode, extraText || null, fieldText || null, disableText || null, now, provider.id);
         }
       } else {
-        db.prepare('INSERT INTO cuko_providers (id, name, base_url, api_key, protocol, extra_params, reasoning_field, disable_reasoning_params, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(provider.id, provider.name, provider.baseUrl, storedKey === undefined ? null : storedKey, protocol, extraText || null, fieldText || null, disableText || null, now, now);
+        db.prepare('INSERT INTO cuko_providers (id, name, base_url, api_key, protocol, auth_mode, extra_params, reasoning_field, disable_reasoning_params, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(provider.id, provider.name, provider.baseUrl, storedKey === undefined ? null : storedKey, protocol, authMode, extraText || null, fieldText || null, disableText || null, now, now);
       }
       if (models) {
         const keep = new Set<string>();
@@ -329,7 +359,7 @@ export function registerCukoIpc(): void {
               return;
             }
           }
-          const fetched = await requestModelList(p.base_url, key);
+          const fetched = await requestModelList(p.base_url, key, normalizeProtocol(p.protocol), normalizeAuthMode(p.auth_mode));
           mergeListedModels(db, p.id, fetched.listed);
         } catch (err: any) {
           errors.push(p.name + ': ' + (err?.message || String(err)));
@@ -357,7 +387,21 @@ export function registerCukoIpc(): void {
           }
         }
       }
-      const fetched = await requestModelList(String(params?.baseUrl || ''), key);
+      let protocol: CukoProtocol = normalizeProtocol(params?.protocol);
+      let authMode: AnthropicAuthMode = normalizeAuthMode(params?.authMode);
+      if (providerId) {
+        const db = getDb();
+        if (db) {
+          try {
+            const row = db.prepare('SELECT protocol, auth_mode FROM cuko_providers WHERE id = ?').get(providerId) as any;
+            if (row) {
+              if (params?.protocol === undefined) protocol = normalizeProtocol(row.protocol);
+              if (params?.authMode === undefined) authMode = normalizeAuthMode(row.auth_mode);
+            }
+          } catch { /* 读不到就按表单值 */ }
+        }
+      }
+      const fetched = await requestModelList(String(params?.baseUrl || ''), key, protocol, authMode);
       const current: any[] = Array.isArray(params?.models) ? params.models : [];
       // protocolGuess 只给界面提示用（'openai' / 'cuko' / null = 判断不了）
       return { success: true, count: fetched.listed.length, models: mergeFetchedForForm(current, fetched.listed), protocolGuess: fetched.protocolGuess };
