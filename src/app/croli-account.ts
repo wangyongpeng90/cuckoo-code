@@ -20,6 +20,8 @@ const RELAY_BASE = 'https://api.croli.net';
 const ISSUER = 'https://clerk.croli.net';
 const CLIENT_ID = 'znV4SkcUsY1AektQ';
 const CRED_TARGET = 'secret:free-device-key.croli';
+// [261202-k7m2qd] 积分/额度接口：和 /messages 不同，它认 Clerk access_token 而不是 csk，也不要求设备签名
+const CREDITS_BASE = 'https://ds.croli.net/credits';
 const CSK_TTL_MS = 600000;
 
 export interface CroliAccount {
@@ -345,4 +347,60 @@ export async function croliStatus(): Promise<CroliStatus> {
     out.accounts.push(row);
   }
   return out;
+}
+
+/** [261202-k7m2qd] croli 积分概要：总积分 + 今日试用额度。
+ *  上游 GET https://ds.croli.net/credits/v1/account/balance，认 Clerk access_token（不是 csk、不需要设备签名）。
+ *  token 快过期时复用 freshAccount 先续期，续期结果会写回账号文件（与发消息路径一致）。
+ */
+export interface CroliCreditsTrial {
+  active: boolean;
+  dailyLimitCredits: number;
+  usedCredits: number;
+  remainingCredits: number;
+  remainingResets: number;
+  nextResetAt: string | null;
+}
+
+export interface CroliCredits {
+  ok: boolean;
+  error?: string;
+  accountId?: string;
+  alias?: string;
+  balance?: number;
+  trial?: CroliCreditsTrial | null;
+}
+
+export async function fetchCroliCredits(accountId?: string, dir = dataDir): Promise<CroliCredits> {
+  const accounts = listCroliAccounts(dir);
+  if (accounts.length === 0) return { ok: false, error: '还没有 croli 账号' };
+  const account = (accountId && accounts.find((a) => a.id === accountId)) || accounts[0];
+  try {
+    const fresh = await freshAccount(dir, account);
+    const res = await fetch(CREDITS_BASE + '/v1/account/balance', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + fresh.accessToken, Accept: 'application/json' },
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      return { ok: false, accountId: account.id, alias: account.alias, error: 'HTTP ' + res.status + ' ' + text.slice(0, 160) };
+    }
+    let json: any = null;
+    try { json = JSON.parse(text); } catch { return { ok: false, accountId: account.id, alias: account.alias, error: 'credits 返回不是 JSON' }; }
+    if (!json || typeof json.balance !== 'number') {
+      return { ok: false, accountId: account.id, alias: account.alias, error: 'credits 返回缺 balance' };
+    }
+    const t = json.trial;
+    const trial: CroliCreditsTrial | null = t && typeof t === 'object' ? {
+      active: t.active === true,
+      dailyLimitCredits: Number(t.dailyLimitCredits) || 0,
+      usedCredits: Number(t.usedCredits) || 0,
+      remainingCredits: Number(t.remainingCredits) || 0,
+      remainingResets: Number(t.remainingResets) || 0,
+      nextResetAt: typeof t.nextResetAt === 'string' ? t.nextResetAt : null,
+    } : null;
+    return { ok: true, accountId: account.id, alias: account.alias, balance: json.balance, trial };
+  } catch (e: any) {
+    return { ok: false, accountId: account.id, alias: account.alias, error: String(e?.message ?? e) };
+  }
 }

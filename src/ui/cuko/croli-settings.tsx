@@ -41,7 +41,12 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [copied, setCopied] = useState(false);
+  // [261202-k7m2qd] 每账号一份积分概要；loading 单独一份避免整个面板闪
+  const [credits, setCredits] = useState<Record<string, any>>({});
+  const [creditsLoading, setCreditsLoading] = useState<Record<string, boolean>>({});
   const poll = useRef<any>(null);
+  // 已拉过积分的账号（避免 status 每次刷新都重拉所有账号）
+  const creditsLoaded = useRef<Set<string>>(new Set());
 
   const load = async () => {
     try {
@@ -52,6 +57,21 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
 
   const refreshModels = async () => {
     try { await (window as any).cukoAPI.croliRefresh(); } catch { /* ignore */ }
+  };
+
+  // [261202-k7m2qd] 拉单个账号的积分概要；force=false 时拉过就跳过
+  const loadCredits = async (id: string, force = false) => {
+    if (!force && creditsLoaded.current.has(id)) return;
+    setCreditsLoading((prev) => ({ ...prev, [id]: true }));
+    try {
+      const c = await (window as any).cukoAPI.croliCredits(id);
+      setCredits((prev) => ({ ...prev, [id]: c }));
+      creditsLoaded.current.add(id);
+    } catch (e: any) {
+      setCredits((prev) => ({ ...prev, [id]: { ok: false, error: String(e?.message ?? e) } }));
+    } finally {
+      setCreditsLoading((prev) => ({ ...prev, [id]: false }));
+    }
   };
 
   // [261202-k7m2qd] 复制邀请注册链接：和 system-prompt-dialog 同一套做法
@@ -66,6 +86,13 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
   };
 
   useEffect(() => { void load(); }, []);
+  // [261202-k7m2qd] 账号头像变更时补拉积分：靠 idsKey 稳定依赖，避免 status 每次新建对象触发
+  const idsKey = (status?.accounts || []).map((a) => a.id).join(',');
+  useEffect(() => {
+    if (!idsKey) return;
+    for (const id of idsKey.split(',')) void loadCredits(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey]);
   useEffect(() => () => { if (poll.current) clearInterval(poll.current); }, []);
 
   const startLogin = async () => {
@@ -164,6 +191,45 @@ export const CroliSettingsPanel: React.FC<CroliSettingsPanelProps> = ({ onDone }
                   <div className="text-muted-foreground text-[11px]">
                     {row.cskReady ? '密钥就绪' : '密钥未就绪'} · 到期 {fmtTime(row.expiresAt)}
                   </div>
+                  {(() => {
+                    const c = credits[row.id];
+                    const loading = creditsLoading[row.id];
+                    if (!c && !loading) return null;
+                    if (loading && !c) {
+                      return <div className="text-muted-foreground mt-0.5 text-[11px]">正在读取积分…</div>;
+                    }
+                    if (!c.ok) {
+                      return (
+                        <div className="text-muted-foreground mt-0.5 flex items-center gap-2 text-[11px]">
+                          <span>积分读取失败：{String(c.error || '未知')}</span>
+                          <button type="button" onClick={() => void loadCredits(row.id, true)} className="text-primary hover:underline">重试</button>
+                        </div>
+                      );
+                    }
+                    const trial = c.trial;
+                    const trialText = trial && trial.active
+                      ? '今日 ' + trial.remainingCredits.toLocaleString() + ' / ' + trial.dailyLimitCredits.toLocaleString() +
+                        (trial.remainingResets > 0 ? ' · 剩余 ' + trial.remainingResets + ' 次重置' : '')
+                      : '';
+                    const resetText = trial && trial.active && trial.nextResetAt
+                      ? (() => { try { return new Date(trial.nextResetAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 重置'; } catch { return ''; } })()
+                      : '';
+                    return (
+                      <div className="text-foreground mt-0.5 flex items-center gap-2 text-[11px]">
+                        <span>
+                          总积分 {Number(c.balance).toLocaleString()}
+                          {trialText ? ' · ' + trialText : ''}
+                          {resetText ? ' · ' + resetText : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void loadCredits(row.id, true)}
+                          disabled={!!loading}
+                          className="text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
+                        >{loading ? '刷新中…' : '刷新'}</button>
+                      </div>
+                    );
+                  })()}
                   {row.error ? <div className="text-destructive mt-0.5 text-[11px]">{row.error}</div> : null}
                 </div>
                 <button type="button" onClick={() => void removeAccount(row)} className={smallBtn}>删除</button>

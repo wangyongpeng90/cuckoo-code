@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('cukoAPI', {
   croliLoginStart: () => ipcRenderer.invoke('cuko:croli-login-start'),
   croliLoginStatus: () => ipcRenderer.invoke('cuko:croli-login-status'),
   croliStatus: () => ipcRenderer.invoke('cuko:croli-status'),
+  croliCredits: (id?: string) => ipcRenderer.invoke('cuko:croli-credits', id),
   croliRefresh: () => ipcRenderer.invoke('cuko:croli-refresh'),
   croliAccountDelete: (id: string) => ipcRenderer.invoke('cuko:croli-account-delete', id),
   capyAccountDelete: (userId: string) => ipcRenderer.invoke('cuko:capy-account-delete', userId),

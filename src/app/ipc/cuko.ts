@@ -23,7 +23,7 @@ import type { AnthropicAuthMode } from '../cuko-anthropic.js';
 import type { CukoProtocol } from '../cuko-openai.js';
 import { connectAccount } from '../capy-account.js';
 import { applyProxy, checkEgress, egressFetch, loadProxy, readSystemProxy } from '../capy-egress.js';
-import { croliStatus, removeCroliAccount, setCroliDataDir } from '../croli-account.js';
+import { croliStatus, fetchCroliCredits, removeCroliAccount, setCroliDataDir } from '../croli-account.js';
 import { getLoginState, startCroliLogin } from '../croli-login.js';
 import { setHttpTransport } from '../../gateway/backends/capy/client.js';
 import { gatewayBaseUrl, setGatewayPort } from '../../gateway/endpoint.js';
@@ -334,6 +334,7 @@ ipcMain.handle('cuko:capy-egress-check', () => checkEgress(loadProxy(capyDataDir
 ipcMain.handle('cuko:croli-login-start', () => startCroliLogin(capyDataDir()));
 ipcMain.handle('cuko:croli-login-status', () => getLoginState());
 ipcMain.handle('cuko:croli-status', () => croliStatus());
+ipcMain.handle('cuko:croli-credits', (_event: any, id?: string) => fetchCroliCredits(id ? String(id) : undefined, capyDataDir()));
 ipcMain.handle('cuko:croli-refresh', async () => {
   await ensureChatCompletionsProvider();
   await refreshChatCompletionsProvider();
