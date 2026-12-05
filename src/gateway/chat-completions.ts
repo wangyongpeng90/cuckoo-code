@@ -62,10 +62,12 @@ async function forward(
   body: Buffer,
   accept: string,
   contentType: string,
+  extra: Record<string, string>,
 ): Promise<Response> {
   const csk = await getAccountCsk(account);
   const headers: Record<string, string> = {
     ...signHeaders(method, '/v1' + rest, body, csk),
+    ...extra,
     Accept: accept,
     Authorization: 'Bearer ' + csk.sk,
   };
@@ -139,10 +141,14 @@ export async function handleChatCompletions(req: IncomingMessage, res: ServerRes
 
   const accept = String(req.headers.accept ?? 'application/json');
   const contentType = String(req.headers['content-type'] ?? 'application/json');
-  let upstream = await forward(account, method, rest, outBody, accept, contentType);
+  // Anthropic 协议要求版本头；上游不认会直接 400，看得见
+  const extraHeaders: Record<string, string> = { 'anthropic-version': String(req.headers['anthropic-version'] ?? '2023-06-01') };
+  const beta = req.headers['anthropic-beta'];
+  if (beta) extraHeaders['anthropic-beta'] = String(beta);
+  let upstream = await forward(account, method, rest, outBody, accept, contentType, extraHeaders);
   if (upstream.status === 401 || upstream.status === 403) {
     invalidateCsk(account.id);
-    upstream = await forward(account, method, rest, outBody, accept, contentType);
+    upstream = await forward(account, method, rest, outBody, accept, contentType, extraHeaders);
   }
 
   const type = upstream.headers.get('content-type') ?? 'application/json';

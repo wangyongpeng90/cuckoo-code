@@ -160,13 +160,15 @@ async function ensureChatCompletionsProvider() {
   if (!db) return;
   try {
     const baseUrl = chatCompletionsProviderBase();
-    const row = db.prepare('SELECT base_url FROM cuko_providers WHERE id = ?').get(CHAT_COMPLETIONS_PROVIDER_ID);
+    const row = db.prepare('SELECT base_url, protocol FROM cuko_providers WHERE id = ?').get(CHAT_COMPLETIONS_PROVIDER_ID) as any;
     if (!row) {
-      await saveProvider(db, { id: CHAT_COMPLETIONS_PROVIDER_ID, name: CHAT_COMPLETIONS_PROVIDER_NAME, baseUrl, protocol: 'openai', apiKey: '', models: [] });
+      await saveProvider(db, { id: CHAT_COMPLETIONS_PROVIDER_ID, name: CHAT_COMPLETIONS_PROVIDER_NAME, baseUrl, protocol: 'anthropic', authMode: 'bearer', apiKey: '', models: [] });
       return;
     }
-    if (String(row.base_url || '') === baseUrl) return;
-    db.prepare('UPDATE cuko_providers SET base_url = ?, updated_at = ? WHERE id = ?').run(baseUrl, nowLocalIso(), CHAT_COMPLETIONS_PROVIDER_ID);
+    if (String(row.base_url || '') === baseUrl && String(row.protocol || '') === 'anthropic') return;
+    // Cuko 只有走 Anthropic 协议才会发 thinking、也才收得到 thinking 块；地址仍指向本地签名代理
+    db.prepare('UPDATE cuko_providers SET base_url = ?, protocol = ?, auth_mode = ?, updated_at = ? WHERE id = ?')
+      .run(baseUrl, 'anthropic', 'bearer', nowLocalIso(), CHAT_COMPLETIONS_PROVIDER_ID);
   } catch (e) {
     console.warn('[cuko] 初始化 croli provider 失败：' + String((e as any)?.message ?? e));
   }
