@@ -36,6 +36,8 @@ import { cukoQueue } from '../cuko-queue.js';
 // [261127-w3pd8n-cuko-default-workspace] 默认工作区
 import { resolveDefaultWorkspace } from '../cuko-default-workspace.js';
 import { kickCukoQueue, runQueueItemNow } from '../cuko-runner.js';
+// [261207-ensbaw-cuko-compact] 手动压缩：干跑预览
+import { buildPreview, writePreviewFiles, stampOf } from '../cuko-compact.js';
 const require = createRequire(import.meta.url);
 const { ipcMain } = require('electron');
 
@@ -731,6 +733,46 @@ export function registerCukoIpc(): void {
     return { success: true };
   });
 
+  // [261207-ensbaw-cuko-compact] 手动压缩：干跑预览（只落盘，不发请求、不改库）
+  ipcMain.handle('cuko:compact-preview', (_event: any, sessionId: string, options?: any) => {
+    const db = getDb();
+    if (!db) return { success: false, error: '数据库未就绪' };
+    const sid = String(sessionId || '');
+    if (!sid) return { success: false, error: '缺少会话 ID' };
+    try {
+      const active = listCukoRuns().find((r: any) => String(r.sessionId) === sid);
+      if (active) return { success: false, error: '当前有回复正在生成，稍后再试' };
+      const session = db.prepare('SELECT id, title, project_dir, model_id FROM cuko_sessions WHERE id = ?').get(sid) as any;
+      if (!session) return { success: false, error: '会话不存在' };
+      const projectDir = String(session.project_dir || '').trim();
+      if (!projectDir) return { success: false, error: '会话没有关联项目目录，无法落盘预览' };
+      const rows = db.prepare('SELECT id, role, content, sent_role, sent_text FROM cuko_messages WHERE session_id = ? ORDER BY rowid ASC').all(sid) as any[];
+      const preview = buildPreview({
+        sessionId: sid,
+        sessionTitle: String(session.title || ''),
+        projectDir,
+        model: String(session.model_id || ''),
+        rows,
+        retainRatio: options && options.retainRatio,
+        keepRecentToolBlocks: options && options.keepRecentToolBlocks,
+      });
+      const stamp = stampOf(new Date());
+      const files = writePreviewFiles(projectDir, stamp, preview.markdown, preview.request);
+      return { success: true, stamp, mdPath: files.mdPath, jsonPath: files.jsonPath, stats: preview.stats };
+    } catch (err: any) {
+      return { success: false, error: '生成预览失败：' + (err && err.message ? err.message : String(err)) };
+    }
+  });
+
+  // [261207-ensbaw-cuko-compact] 在系统里打开预览文件
+  ipcMain.handle('cuko:open-preview', async (_event: any, target: string) => {
+    try {
+      const failed = await require('electron').shell.openPath(String(target || ''));
+      return failed ? { success: false, error: failed } : { success: true };
+    } catch (err: any) {
+      return { success: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
   // ====== 后台运行（运行循环在主进程，关窗后继续；每个会话可并行） ======
   // 切换模型：把压缩后的历史发给新模型（type: "compress"），成功后才改绑定
   ipcMain.handle('cuko:switch-model', (_event: any, params: any) => switchModelWithHistory(params));

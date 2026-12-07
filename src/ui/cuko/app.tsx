@@ -139,6 +139,9 @@ declare global {
       saveMessage: (msg: any) => Promise<{ success: boolean }>;
       saveAttachments: (sessionId: string, messageId: string, files: any[]) => Promise<{ success: boolean; attachments?: any[]; error?: string }>;
       readAttachment: (relPath: string) => Promise<{ success: boolean; data?: string; error?: string }>;
+      // [261207-ensbaw-cuko-compact] 手动压缩：干跑预览
+      compactPreview: (sessionId: string, options?: any) => Promise<{ success: boolean; stamp?: string; mdPath?: string; jsonPath?: string; stats?: any; error?: string }>;
+      openPreview: (target: string) => Promise<{ success: boolean; error?: string }>;
       // 后台运行（主进程执行，窗口关掉也继续）
       startRun: (params: { sessionId: string; input: any[] }) => Promise<{ success: boolean; runId?: string; error?: string; code?: string }>;
       switchModel: (params: { sessionId: string; providerId: string; modelId: string; history: Array<{ type: string; text: string }> }) => Promise<{
@@ -873,6 +876,10 @@ function ChatApp() {
   // [261126-q7mxk2-cuko-message-queue] 当前会话的排队消息（主进程推送）；提示 5 秒后自动消失
   const [queueSnap, setQueueSnap] = useState<CukoQueueView>(EMPTY_QUEUE);
   const [queueNotice, setQueueNotice] = useState('');
+  // [261207-ensbaw-cuko-compact] 压缩预览：生成中 / 中身结果 / 面板开关
+  const [compactPending, setCompactPending] = useState(false);
+  const [compactResult, setCompactResult] = useState<{ mdPath: string; jsonPath: string; stats: any } | null>(null);
+  const [compactDialogOpen, setCompactDialogOpen] = useState(false);
   // [261127-w3pd8n-cuko-default-workspace] 没选项目目录时的弹窗；当前会话实际的项目目录（队列接口里同步判断用）
   const [wsPrompt, setWsPrompt] = useState<{ defaultDir: string; loadError?: string | undefined } | null>(null);
   const currentProjectDirRef = useRef('');
@@ -1752,8 +1759,58 @@ function ChatApp() {
       context: contextDisplay(lastPromptTokens(usages), composerMeta ? composerMeta.contextWindow : undefined),
     };
   }
+  // [261207-ensbaw-cuko-compact] 手动压缩：生成干跑预览（只落盘，不发请求、不改库）
+  const runCompactPreview = React.useCallback(async () => {
+    const sid = currentThreadId;
+    if (!sid) { setQueueNotice('还没有会话，先发一条消息'); return; }
+    setCompactPending(true);
+    try {
+      const r: any = await window.cukoAPI.compactPreview(sid, {});
+      if (!r || r.success === false) { setQueueNotice('压缩预览失败：' + ((r && r.error) || '未知错误')); return; }
+      setCompactResult({ mdPath: String(r.mdPath || ''), jsonPath: String(r.jsonPath || ''), stats: r.stats || null });
+      setCompactDialogOpen(true);
+    } catch (e: any) {
+      setQueueNotice('压缩预览失败：' + (e && e.message ? e.message : String(e)));
+    } finally {
+      setCompactPending(false);
+    }
+  }, [currentThreadId]);
+
+  const copyPreviewPath = () => {
+    try { void navigator.clipboard.writeText(compactResult ? compactResult.mdPath : ''); setQueueNotice('预览路径已复制'); } catch { /* ignore */ }
+  };
+
   const composerExtra = (
     <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={runCompactPreview}
+        disabled={compactPending || isRunning}
+        title={isRunning ? '回复中不能压缩' : '生成压缩预览：只落盘、不发请求、不改库'}
+        className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs transition-colors disabled:opacity-50"
+      >
+        {compactPending ? '生成中…' : '压缩预览'}
+      </button>
+      {compactDialogOpen && compactResult ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6" onClick={() => setCompactDialogOpen(false)}>
+          <div className="bg-background w-[560px] max-w-full rounded-lg border p-4 text-sm shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 font-medium">压缩预览已生成</div>
+            {compactResult.stats ? (
+              <div className="text-muted-foreground space-y-1 text-xs">
+                <div>压缩段：{compactResult.stats.compactRows} 条 / 约 {compactResult.stats.compactTokens} token</div>
+                <div>保留窗口：{compactResult.stats.retainedRows} 条 / 约 {compactResult.stats.retainedTokens} token</div>
+                <div>工具块：保留全文 {compactResult.stats.keptToolBlocks} 个 / 占位 {compactResult.stats.placeholderToolBlocks} 个</div>
+              </div>
+            ) : null}
+            <div className="text-muted-foreground mt-2 break-all text-xs">{compactResult.mdPath}</div>
+            <div className="mt-3 flex justify-end gap-2">
+              <button type="button" onClick={() => { void window.cukoAPI.openPreview(compactResult.mdPath); }} className="hover:bg-muted rounded-md border px-3 py-1.5 text-xs">打开预览</button>
+              <button type="button" onClick={copyPreviewPath} className="hover:bg-muted rounded-md border px-3 py-1.5 text-xs">复制路径</button>
+              <button type="button" onClick={() => setCompactDialogOpen(false)} className="hover:bg-muted rounded-md border px-3 py-1.5 text-xs">关闭</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <WorkspaceSelector
         workspaces={workspaces}
         activeWorkspace={activeWorkspace}

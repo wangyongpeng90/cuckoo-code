@@ -51,6 +51,9 @@ contextBridge.exposeInMainWorld('cukoAPI', {
   unarchiveWorkspace: (path: string) => ipcRenderer.invoke('cuko:unarchive-workspace', path),
   
   getMessages: (sessionId: string) => ipcRenderer.invoke('cuko:get-messages', sessionId),
+  // [261207-ensbaw-cuko-compact] 手动压缩：干跑预览
+  compactPreview: (sessionId: string, options?: any) => ipcRenderer.invoke('cuko:compact-preview', sessionId, options),
+  openPreview: (target: string) => ipcRenderer.invoke('cuko:open-preview', target),
   saveMessage: (msg: any) => ipcRenderer.invoke('cuko:save-message', msg),
   saveAttachments: (sessionId: string, messageId: string, files: any[]) => ipcRenderer.invoke('cuko:save-attachments', sessionId, messageId, files),
   readAttachment: (relPath: string) => ipcRenderer.invoke('cuko:read-attachment', relPath),

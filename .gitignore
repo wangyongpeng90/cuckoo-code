@@ -73,3 +73,6 @@ npm-install.log
 test/session/*.tmp
 src/ui/cuko/built.html
 src/ui/cuko/built.css
+
+# [261207-ensbaw-cuko-compact] 压缩预览产物（本地生成，不进仓库）
+.cuko-compact/
