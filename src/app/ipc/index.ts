@@ -22,6 +22,7 @@ import { registerWindowGroupsIpc, onSwitchShareResult } from './window-groups.js
 import { registerUsageIpc } from './usage.js';
 import { registerPromptTemplateIpc } from './prompt-template.js';
 import { registerCukoIpc } from './cuko.js';
+import { registerCukoGptIpc } from './cuko-gpt.js';
 
 import { createRequire } from 'node:module';
 
@@ -51,6 +52,8 @@ function registerIpcHandlers(): void {
   registerUsageIpc();
   registerPromptTemplateIpc();
   registerCukoIpc();
+  // [261226-cuko-gpt-embedded] 内置 ChatGPT Cuko API Provider
+  registerCukoGptIpc();
 }
 
 export { registerIpcHandlers };

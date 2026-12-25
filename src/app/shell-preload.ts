@@ -250,6 +250,27 @@ const shellAPI = {
   setLogEnabled: (enabled: boolean) => ipcRenderer.invoke('set-log-enabled', { enabled }),
   deleteLogs: () => ipcRenderer.invoke('delete-logs'),
   openLogDir: () => ipcRenderer.invoke('open-log-dir'),
+
+  // ========== [261226-cuko-gpt-embedded] 内置 ChatGPT Cuko API Provider ==========
+  cukoGptGetStatus: () => ipcRenderer.invoke('cuko-gpt:get-status'),
+  cukoGptSetEnabled: (enabled: boolean) => ipcRenderer.invoke('cuko-gpt:set-enabled', enabled),
+  cukoGptStart: () => ipcRenderer.invoke('cuko-gpt:start'),
+  cukoGptStop: () => ipcRenderer.invoke('cuko-gpt:stop'),
+  cukoGptRestart: () => ipcRenderer.invoke('cuko-gpt:restart'),
+  cukoGptSetPort: (port: number) => ipcRenderer.invoke('cuko-gpt:set-port', port),
+  cukoGptListAccounts: () => ipcRenderer.invoke('cuko-gpt:list-accounts'),
+  cukoGptAddAccount: (data: any) => ipcRenderer.invoke('cuko-gpt:add-account', data),
+  cukoGptUpdateAccount: (id: string, patch: any) => ipcRenderer.invoke('cuko-gpt:update-account', id, patch),
+  cukoGptDeleteAccount: (id: string, purge: boolean) => ipcRenderer.invoke('cuko-gpt:delete-account', id, purge),
+  cukoGptOpenAccount: (id: string) => ipcRenderer.invoke('cuko-gpt:open-account', id),
+  cukoGptCheckAccount: (id: string) => ipcRenderer.invoke('cuko-gpt:check-account', id),
+  cukoGptListProfiles: () => ipcRenderer.invoke('cuko-gpt:list-profiles'),
+  cukoGptCreateProfile: (data: any) => ipcRenderer.invoke('cuko-gpt:create-profile', data),
+  cukoGptUpdateProfile: (id: string, data: any) => ipcRenderer.invoke('cuko-gpt:update-profile', id, data),
+  cukoGptDeleteProfile: (id: string) => ipcRenderer.invoke('cuko-gpt:delete-profile', id),
+  cukoGptSyncProvider: () => ipcRenderer.invoke('cuko-gpt:sync-provider'),
+  cukoGptOpenAdmin: () => ipcRenderer.invoke('cuko-gpt:open-admin'),
+  cukoGptOpenDataDir: () => ipcRenderer.invoke('cuko-gpt:open-data-dir'),
 };
 
 try {

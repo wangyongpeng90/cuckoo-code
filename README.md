@@ -107,6 +107,7 @@
 - **Agent 支持**：对齐 Claude Code 的子代理机制（项目级 `.cuckoo/agents/` + 用户级 `~/.cuckoo/agents/`），主对话可把任务委派给独立上下文的子代理，只回摘要——既隔离上下文又支持专门化。**→ [配置与使用说明](docs/agents.md)**
 - **Rules 支持**：对齐 Claude Code 的规则机制（项目级 `.cuckoo/rules/` + 用户级 `~/.cuckoo/rules/`），规则可绑定文件路径（`paths`）——**只在 AI 读到相关文件时才注入**，把"改这里要注意什么"精准告诉 AI。**→ [配置与使用说明](docs/rules.md)**
 - **工具调用系统**：AI 可调用读写文件、搜索代码、执行命令、查询数据库等工具
+- **内置 ChatGPT 本地服务**：整合 [cuko-api-gpt](https://github.com/wangtunan90/cuko-api-gpt)——用 CDP 驱动独立 Chrome 登录 chatgpt.com，把 ChatGPT 网页版接成 Cuko API（Stateful Provider）。应用启动即自动运行，账号自动同步为 Cuko 模型，在「设置 → ChatGPT 本地服务」里管理，无需再单独安装 / 启动第二个程序。详见 [内置 ChatGPT 本地服务](#内置-chatgpt-本地服务整合-cuko-api-gpt)
 - **工具执行遮罩**：执行期间在 AI 页面显示遮罩，可点击「停止」取消回传
 - **MCP 支持**：采用 Claude Desktop 兼容格式配置，支持 stdio / http 类型 server
 - **覆盖层面板**：显示命令预览、执行结果和历史记录，支持 Ctrl+Shift+C 或 Esc 切换
@@ -165,6 +166,42 @@ const content = await read("src/infra/paths.ts");
 await write("src/infra/paths.ts", content.replace("resolveAsset", "resolveResource"));
 ```
 ````
+
+---
+
+## 内置 ChatGPT 本地服务（整合 cuko-api-gpt）
+
+把 ChatGPT 网页版接成 **Cuko API（Stateful Provider）** 的内置服务：每个账号是一个模型，用独立 Chrome 登录
+chatgpt.com，上下文由 ChatGPT 会话自己维护，不消耗 API Token。整合后**一个安装包、一个进程、一套设置界面**，
+不需要再单独下载 / 运行 cuko-api-gpt。
+
+```
+Cuko 窗口 ──HTTP/SSE──▶ 内置服务(127.0.0.1:3001) ──CDP──▶ 独立 Chrome ──▶ chatgpt.com
+```
+
+### 怎么用
+
+1. 打开 **设置 → ChatGPT 本地服务**（应用启动后内置服务已自动运行，地址默认 `http://127.0.0.1:3001`）；
+2. 在「账号（模型）」里填一个模型 ID（如 `gpt-main`）→ 点「添加并启动 Chrome」→ 在弹出的独立 Chrome 里登录 chatgpt.com；
+3. 点账号行的「检查」，显示「正常」即可；
+4. 回到 Cuko 窗口的模型选择器——账号已自动同步成 Cuko 的模型提供商「ChatGPT 网页版（内置）」（Provider ID `cuko-gpt`），选它就能对话。
+
+### 管理能力（设置页）
+
+- **服务**：开关（默认开启，关闭后内置模型不可用、配置保留）、重启、改端口（自动重启并同步 Provider 地址）、浏览器打开管理台、打开数据目录；
+- **账号**：添加 / 打开 Chrome / 登录健康检查 / 改名 / 切换配置方案 / 删除（可选是否连同 Chrome 登录数据一起删）；
+- **配置方案**：Chrome 路径、目标页面、等待区间、超时等（默认方案只读，可复制新建）；
+- **数据目录**：`<userData>/cuko-gpt/`（`accounts.json`、`config-profiles.json`、`config.json`、`sessions.json`、`profiles/<模型 ID>/`、`logs/`）。
+
+### 兼容原有调用方式
+
+内置服务保留上游的 HTTP 接口，外部客户端 / curl 仍可直连：
+
+- `GET /v1/models`、`POST /v1/responses`（Cuko API v1，SSE）
+- `GET /api/info`、`/api/accounts`、`/api/profiles`、`/api/accounts/:id/health` 等管理接口
+- 浏览器打开 `http://127.0.0.1:3001/` 仍是原管理台页面
+
+实现细节与设计见 [docs/requirements/261226-cuko-gpt-embedded.md](docs/requirements/261226-cuko-gpt-embedded.md)。
 
 ---
 
@@ -356,6 +393,8 @@ cuckoo-code/
 │   │   ├── window.ts        # 多窗口管理（WebContentsView 架构）
 │   │   ├── profile.ts       # 窗口 Profile 管理
 │   │   ├── token-stats.ts   # 系统总累计 token（跨窗口持久化）
+│   │   ├── cuko-gpt-host.ts # 内置 ChatGPT 本地服务宿主（开关 / 自动启动 / 同步 Provider）
+│   │   ├── cuko-gpt/        # 内置 ChatGPT Cuko API Provider（移植自 cuko-api-gpt，主进程内 HTTP 服务）
 │   │   └── ipc/             # IPC 处理器（project/session/command/tool/renderer/shell）
 │   ├── session/             # 会话与项目上下文
 │   │   ├── store.ts         # 会话-目录映射持久化

@@ -143,6 +143,10 @@
       {
         "from": "resources/bundled-plugins",
         "to": "bundled-plugins"
+      },
+      {
+        "from": "resources/cuko-gpt",
+        "to": "cuko-gpt"
       }
     ],
     "files": [
@@ -172,6 +176,7 @@
     "@tanstack/react-virtual": "^3.14.26",
     "@vscode/ripgrep": "^1.18.0",
     "class-variance-authority": "^0.7.1",
+    "chrome-remote-interface": "^0.34.0",
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
     "echarts": "^6.1.0",

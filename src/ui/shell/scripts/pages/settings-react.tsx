@@ -15,6 +15,7 @@ import { useHideAiView } from '../use-hide-ai-view.js';
 import { Select } from '../components/select.js';
 import { SettingRow } from '../components/setting-row.js';
 import { CukoSettings, CukoPromptSettings } from './settings-cuko.js';
+import { CukoGptSettings } from './cuko-gpt-settings.js';
 import { DEFAULT_JS_RESULT_PHRASES, DEFAULT_JS_RESULT_ITEM_TEMPLATES } from '../../../../overlay/js-result-phrases.js';
 import { DEFAULT_CONTINUE_PROMPTS } from '../../../../infra/continue-prompt-pool.js';
 import {
@@ -715,9 +716,12 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   );
 
   const isCuko = !!(window as any).cukoAPI;
+  // [261226-cuko-gpt-embedded] 内置 ChatGPT 服务：Cuko 窗口（window.cukoGptAPI）或主窗口（shellAPI.cukoGptGetStatus）
+  const hasCukoGpt = !!((window as any).cukoGptAPI || ((window as any).shellAPI && typeof (window as any).shellAPI.cukoGptGetStatus === 'function'));
   const NAV: [string, string][] = [
     ['cuko-api', 'Cuko API'], // 针对 Cuko 独立窗口的模型配置
     ['cuko-prompt', '系统提示词'], // Cuko 专属：只改 cuko.md 对应模板，不选 provider
+    ...(hasCukoGpt ? [['cuko-gpt', 'ChatGPT 本地服务'] as [string, string]] : []), // [261226-cuko-gpt-embedded] 内置 ChatGPT Cuko API Provider
     ['appearance', '外观'],
     ['security', '网络安全'], // Cuko 窗口也需要这个
     ...(isCuko ? [] : [
@@ -748,6 +752,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   let content: any = null;
   if (loading && active !== 'cuko-api') content = createElement('div', { className: 'ck-list-empty' }, '加载中…');
   else if (active === 'cuko-api') content = createElement(CukoSettings);
+  else if (active === 'cuko-gpt') content = createElement(CukoGptSettings);
   else if (active === 'cuko-prompt') content = createElement(CukoPromptSettings);
   else if (active === 'appearance') content = appearance;
   else if (active === 'system-prompt') content = systemPrompt;
