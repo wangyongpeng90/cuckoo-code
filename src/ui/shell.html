@@ -31230,6 +31230,7 @@ body {
       stop: s.cukoGptStop,
       restart: s.cukoGptRestart,
       setPort: s.cukoGptSetPort,
+      setHeadless: s.cukoGptSetHeadless,
       listAccounts: s.cukoGptListAccounts,
       addAccount: s.cukoGptAddAccount,
       updateAccount: s.cukoGptUpdateAccount,
@@ -31371,6 +31372,7 @@ body {
     const running = !!(status && status.running);
     const enabled = !!(status && status.enabled);
     const baseUrl = status && status.baseUrl || "";
+    const headless = status ? status.headless !== false : true;
     const statusCard = (0, import_react10.createElement)(
       "div",
       { style: cardStyle },
@@ -31430,13 +31432,33 @@ body {
       ),
       (0, import_react10.createElement)(
         "div",
+        { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
+        (0, import_react10.createElement)(
+          "label",
+          { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12.5px", color: "var(--ck-text)", cursor: "pointer" } },
+          (0, import_react10.createElement)("input", {
+            type: "checkbox",
+            checked: headless,
+            disabled: busy !== "",
+            onChange: (e2) => run(
+              "headless",
+              () => api2.setHeadless(!!e2.target.checked),
+              e2.target.checked ? "\u5DF2\u5207\u6362\u4E3A\u540E\u53F0\u8FD0\u884C\uFF08\u4E0D\u663E\u793A\u7A97\u53E3\uFF09" : "\u5DF2\u5207\u6362\u4E3A\u663E\u793A\u6D4F\u89C8\u5668\u7A97\u53E3"
+            )
+          }),
+          "\u540E\u53F0\u8FD0\u884C Chrome\uFF08\u4E0D\u663E\u793A\u7A97\u53E3\uFF09"
+        ),
+        (0, import_react10.createElement)("span", { style: muted }, "\u9ED8\u8BA4\u5F00\u542F\uFF1A\u81EA\u52A8\u62C9\u8D77\u7684 Chrome \u4EE5\u65E0\u5934\u6A21\u5F0F\u5728\u540E\u53F0\u8FD0\u884C\uFF0C\u4E0D\u4F1A\u5F39\u7A97\uFF1B\u9700\u8981\u767B\u5F55\u65F6\u70B9\u8D26\u53F7\u884C\u7684\u300C\u663E\u793A\u7A97\u53E3\u767B\u5F55\u300D\u3002")
+      ),
+      (0, import_react10.createElement)(
+        "div",
         { style: muted },
         "\u6570\u636E\u76EE\u5F55\uFF1A",
         (0, import_react10.createElement)("code", null, status?.dataDir || "-"),
         status?.logFile ? (0, import_react10.createElement)("span", null, " \xB7 \u65E5\u5FD7\uFF1A", (0, import_react10.createElement)("code", null, status.logFile)) : null
       )
     );
-    const accountRows = accounts.length === 0 ? (0, import_react10.createElement)("tr", null, (0, import_react10.createElement)("td", { colSpan: 7, style: { ...tdStyle, color: "var(--ck-text-2)", textAlign: "center" } }, "\u8FD8\u6CA1\u6709\u8D26\u53F7\uFF1A\u5728\u4E0B\u9762\u6DFB\u52A0\u4E00\u4E2A\u6A21\u578B ID\uFF0C\u4F1A\u5F39\u51FA\u72EC\u7ACB Chrome \u8BA9\u4F60\u767B\u5F55 chatgpt.com")) : accounts.map((a) => {
+    const accountRows = accounts.length === 0 ? (0, import_react10.createElement)("tr", null, (0, import_react10.createElement)("td", { colSpan: 7, style: { ...tdStyle, color: "var(--ck-text-2)", textAlign: "center" } }, "\u8FD8\u6CA1\u6709\u8D26\u53F7\uFF1A\u5728\u4E0B\u9762\u6DFB\u52A0\u4E00\u4E2A\u6A21\u578B ID\uFF08\u6D4F\u89C8\u5668\u4F1A\u5728\u540E\u53F0\u542F\u52A8\uFF09\uFF0C\u9996\u6B21\u4F7F\u7528\u70B9\u300C\u663E\u793A\u7A97\u53E3\u767B\u5F55\u300D\u767B\u5F55 chatgpt.com")) : accounts.map((a) => {
       const h = health[a.modelId];
       return (0, import_react10.createElement)(
         "tr",
@@ -31463,7 +31485,7 @@ body {
         (0, import_react10.createElement)(
           "td",
           { style: { ...tdStyle, whiteSpace: "nowrap" } },
-          (0, import_react10.createElement)("button", { style: { ...linkBtn, color: "var(--ck-text)" }, onClick: () => run("open-" + a.modelId, () => api2.openAccount(a.modelId)) }, "\u6253\u5F00"),
+          (0, import_react10.createElement)("button", { style: { ...linkBtn, color: "var(--ck-text)" }, title: "\u5173\u95ED\u540E\u53F0\u5B9E\u4F8B\uFF0C\u5728\u524D\u53F0\u6253\u5F00 Chrome \u7A97\u53E3\u767B\u5F55 chatgpt.com", onClick: () => run("open-" + a.modelId, () => api2.openAccount(a.modelId), "\u5DF2\u6253\u5F00\u524D\u53F0 Chrome \u7A97\u53E3\uFF0C\u8BF7\u767B\u5F55 chatgpt.com") }, "\u663E\u793A\u7A97\u53E3\u767B\u5F55"),
           (0, import_react10.createElement)("button", {
             style: { ...linkBtn, color: "var(--ck-text)", marginLeft: "8px" },
             onClick: async () => {
@@ -31509,8 +31531,8 @@ body {
       (0, import_react10.createElement)(
         "div",
         { style: muted },
-        "\u6BCF\u4E2A\u8D26\u53F7\u5BF9\u5E94 Cuko \u91CC\u7684\u4E00\u4E2A\u6A21\u578B\u3002\u6DFB\u52A0\u540E\u4F1A\u542F\u52A8\u4E00\u4E2A\u72EC\u7ACB Chrome\uFF08\u72EC\u7ACB\u7528\u6237\u6570\u636E\u76EE\u5F55\uFF0C\u8C03\u8BD5\u7AEF\u53E3\u4ECE 9333 \u81EA\u52A8\u9012\u589E\uFF09\uFF0C",
-        "\u5728\u5F39\u51FA\u7684\u7A97\u53E3\u91CC\u767B\u5F55 chatgpt.com \u5373\u53EF\uFF1B\u767B\u5F55\u6001\u4FDD\u5B58\u5728\u6570\u636E\u76EE\u5F55\u7684 profiles/<\u6A21\u578B ID> \u4E0B\uFF0C\u4E0B\u6B21\u542F\u52A8\u4ECD\u5728\u3002"
+        "\u6BCF\u4E2A\u8D26\u53F7\u5BF9\u5E94 Cuko \u91CC\u7684\u4E00\u4E2A\u6A21\u578B\u3002\u6DFB\u52A0\u540E\u4F1A\u5728\u540E\u53F0\u542F\u52A8\u4E00\u4E2A\u72EC\u7ACB Chrome\uFF08\u65E0\u7A97\u53E3\uFF0C\u72EC\u7ACB\u7528\u6237\u6570\u636E\u76EE\u5F55\uFF0C\u8C03\u8BD5\u7AEF\u53E3\u4ECE 9333 \u81EA\u52A8\u9012\u589E\uFF09\uFF1B",
+        "\u9996\u6B21\u4F7F\u7528\u70B9\u8D26\u53F7\u884C\u7684\u300C\u663E\u793A\u7A97\u53E3\u767B\u5F55\u300D\uFF0C\u5728\u5F39\u51FA\u7684\u7A97\u53E3\u91CC\u767B\u5F55 chatgpt.com \u5373\u53EF\uFF1B\u767B\u5F55\u6001\u4FDD\u5B58\u5728\u6570\u636E\u76EE\u5F55\u7684 profiles/<\u6A21\u578B ID> \u4E0B\uFF0C\u4E0B\u6B21\u542F\u52A8\u4ECD\u5728\u3002"
       ),
       (0, import_react10.createElement)(
         "div",
@@ -31557,20 +31579,20 @@ body {
             const r = await run(
               "add",
               () => api2.addAccount({ modelId: newId.trim(), displayName: newName.trim(), profileId: newProfile }),
-              "\u5DF2\u6DFB\u52A0\u8D26\u53F7\u5E76\u542F\u52A8 Chrome\uFF0C\u8BF7\u5728\u5F39\u51FA\u7684\u7A97\u53E3\u91CC\u767B\u5F55 chatgpt.com"
+              "\u5DF2\u6DFB\u52A0\u8D26\u53F7\uFF08\u6D4F\u89C8\u5668\u5728\u540E\u53F0\u542F\u52A8\uFF09\uFF1B\u9996\u6B21\u4F7F\u7528\u8BF7\u70B9\u8D26\u53F7\u884C\u7684\u300C\u663E\u793A\u7A97\u53E3\u767B\u5F55\u300D"
             );
             if (r && r.ok) {
               setNewId("");
               setNewName("");
             }
           }
-        }, busy === "add" ? "\u6DFB\u52A0\u4E2D\u2026" : "\u6DFB\u52A0\u5E76\u542F\u52A8 Chrome")
+        }, busy === "add" ? "\u6DFB\u52A0\u4E2D\u2026" : "\u6DFB\u52A0\u8D26\u53F7")
       ),
       (0, import_react10.createElement)(
         "div",
         { style: muted },
         "\u6A21\u578B ID \u53EA\u80FD\u7528\u82F1\u6587\u3001\u6570\u5B57\u3001\u4E0B\u5212\u7EBF\u3001\u4E2D\u5212\u7EBF\uFF1B\u6DFB\u52A0\u540E Cuko \u91CC\u4F1A\u81EA\u52A8\u51FA\u73B0\u540C\u540D\u6A21\u578B\uFF08Provider\uFF1A" + (status?.providerName || "ChatGPT \u7F51\u9875\u7248\uFF08\u5185\u7F6E\uFF09") + "\uFF09\u3002",
-        "\u82E5 Chrome \u6CA1\u5F39\u51FA\u6765\uFF1A\u70B9\u8D26\u53F7\u884C\u7684\u300C\u6253\u5F00\u300D\uFF0C\u6216\u5230\u4E0B\u9762\u7684\u914D\u7F6E\u65B9\u6848\u91CC\u586B Chrome \u8DEF\u5F84\u3002"
+        "\u9700\u8981\u767B\u5F55\u6216\u770B\u4E0D\u5230\u6D4F\u89C8\u5668\uFF1A\u70B9\u8D26\u53F7\u884C\u7684\u300C\u663E\u793A\u7A97\u53E3\u767B\u5F55\u300D\uFF1B\u627E\u4E0D\u5230 Chrome \u65F6\u5230\u4E0B\u9762\u7684\u914D\u7F6E\u65B9\u6848\u91CC\u586B Chrome \u8DEF\u5F84\u3002"
       )
     );
     const curProfile = allProfiles(profiles).find((x) => x.id === pfSel) || profiles.default;
@@ -31642,7 +31664,7 @@ body {
       (0, import_react10.createElement)(
         "ol",
         { style: { ...muted, margin: 0, paddingLeft: "18px" } },
-        (0, import_react10.createElement)("li", null, "\u4E0A\u9762\u6DFB\u52A0\u8D26\u53F7\uFF08\u6A21\u578B ID\uFF09\u2192 \u5F39\u51FA\u7684\u72EC\u7ACB Chrome \u91CC\u767B\u5F55 chatgpt.com\uFF1B"),
+        (0, import_react10.createElement)("li", null, "\u4E0A\u9762\u6DFB\u52A0\u8D26\u53F7\uFF08\u6A21\u578B ID\uFF09\u2192 \u70B9\u8D26\u53F7\u884C\u7684\u300C\u663E\u793A\u7A97\u53E3\u767B\u5F55\u300D\uFF0C\u5728\u5F39\u51FA\u7684\u72EC\u7ACB Chrome \u91CC\u767B\u5F55 chatgpt.com\uFF08\u5E73\u65F6\u6D4F\u89C8\u5668\u5728\u540E\u53F0\u65E0\u7A97\u53E3\u8FD0\u884C\uFF09\uFF1B"),
         (0, import_react10.createElement)("li", null, "\u70B9\u8D26\u53F7\u884C\u7684\u300C\u68C0\u67E5\u300D\uFF0C\u663E\u793A\u300C\u6B63\u5E38\u300D\u5C31\u8BF4\u660E\u767B\u5F55\u6001\u53EF\u7528\uFF1B"),
         (0, import_react10.createElement)("li", null, "\u8D26\u53F7\u4F1A\u81EA\u52A8\u540C\u6B65\u6210 Cuko \u7684\u6A21\u578B\u63D0\u4F9B\u5546\u300CChatGPT \u7F51\u9875\u7248\uFF08\u5185\u7F6E\uFF09\u300D\uFF0C\u5728 Cuko \u7A97\u53E3\u7684\u6A21\u578B\u9009\u62E9\u5668\u91CC\u9009\u5B83\u5373\u53EF\uFF1B"),
         (0, import_react10.createElement)("li", null, "\u4E5F\u53EF\u4EE5\u5728 Cuko \u7684\u300CCuko API\u300D\u8BBE\u7F6E\u9875\u91CC\u770B\u5230\u8FD9\u4E2A Provider\uFF0C\u5E76\u624B\u52A8\u70B9\u300C\u83B7\u53D6\u53EF\u7528\u6A21\u578B\u300D\u5237\u65B0\u3002")

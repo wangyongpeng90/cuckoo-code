@@ -11,7 +11,7 @@
  */
 import path from 'node:path';
 import { setDataDir, getDataDir, ensureDataDir } from './app-paths.js';
-import { ensureRuntimeConfigFile, resolveRuntimeConfig, writeRuntimePort, runtimeConfigFile } from './runtime-config.js';
+import { ensureRuntimeConfigFile, resolveRuntimeConfig, writeRuntimePort, writeRuntimeHeadless, runtimeConfigFile } from './runtime-config.js';
 import { initLogFile, teeConsoleToFile, closeLogFile } from './logger.js';
 import { createCukoServer, reloadSessions } from './server.js';
 import { closeAllConnections } from './cdp-connection.js';
@@ -144,6 +144,8 @@ export function createCukoGptService(options = {}) {
     getRuntimeConfig,
     /** 写端口到 config.json（不自动重启，调用方决定） */
     setPort: (port) => writeRuntimePort(port),
+    /** 写浏览器运行方式（headless=true 后台无窗口）；对之后拉起的 Chrome 生效 */
+    setBrowserHeadless: (headless) => writeRuntimeHeadless(headless),
     getDataDir,
 
     // ===== 管理操作（与 HTTP /api/* 同一套实现） =====

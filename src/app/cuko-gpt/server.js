@@ -572,6 +572,7 @@ export function createCukoServer(options = {}) {
         json(200, {
           port, host: cfg.host, baseUrl: 'http://127.0.0.1:' + port,
           portSource: cfg.portSource, configFile: runtimeConfigFile(), version,
+          headless: cfg.headless !== false,
         });
         return;
       }
@@ -595,7 +596,7 @@ export function createCukoServer(options = {}) {
       if (am && ((am[2] && req.method === 'POST') || (!am[2] && (req.method === 'PUT' || req.method === 'DELETE')))) {
         const id = decodeURIComponent(am[1]);
         if (am[2]) {
-          const r = admin.openAccount(id);
+          const r = await admin.openAccount(id);
           if (!r.ok) { json(r.status || 400, { error: r.error }); return; }
           json(200, { success: true });
           return;

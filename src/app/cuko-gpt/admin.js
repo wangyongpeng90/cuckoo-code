@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDataDir } from './app-paths.js';
 import {
-  getAccounts, saveAccounts, getProfiles, saveProfiles, resolveProfile, launchChrome, activeModels,
+  getAccounts, saveAccounts, getProfiles, saveProfiles, resolveProfile, launchChrome,
+  closeAccountBrowser, getLaunchMode, activeModels,
 } from './core.js';
 import { DEFAULT_PROFILE_VALUES, FIELD_LABELS, validateProfile } from './default-config.js';
 import { getConnection, closeConnection } from './cdp-connection.js';
@@ -114,6 +115,8 @@ export async function deleteAccount(id, purge) {
   if (activeModels.has(id)) return { ok: false, status: 409, error: '该账号正在处理请求，请稍后再删' };
   saveAccounts(accounts.filter((a) => a.modelId !== id));
   try { await closeConnection(id); } catch (_) {}
+  // 先关掉该账号的 Chrome（含后台无头实例），否则登录数据目录被占用、删不干净
+  try { await closeAccountBrowser(acc); } catch (_) {}
   let purged = false;
   if (purge) {
     try {
@@ -125,14 +128,27 @@ export async function deleteAccount(id, purge) {
   return { ok: true, purged };
 }
 
-/** 打开账号对应的 Chrome（已开着会聚焦到现有窗口） */
-export function openAccount(id) {
+/**
+ * 显示窗口登录：关掉后台无头实例，再以可见窗口启动 Chrome（同一份登录数据目录）。
+ * 已经在前台窗口运行时只把窗口重新提到前台。
+ */
+export async function openAccount(id) {
   const acc = getAccounts().find((a) => a.modelId === id);
   if (!acc) return { ok: false, status: 404, error: '账号不存在: ' + id };
+  if (activeModels.has(id)) return { ok: false, status: 409, error: '该账号正在处理请求，请稍后再试' };
   const cfg = resolveProfile(acc).values;
   try {
-    launchChrome(acc, cfg.targetUrl, cfg);
-    return { ok: true };
+    const online = await probeDebugPort(acc.debugPort);
+    if (online && getLaunchMode(id) === 'visible') {
+      launchChrome(acc, cfg.targetUrl, cfg, { visible: true });
+      return { ok: true, visible: true, reused: true };
+    }
+    if (online) {
+      try { await closeConnection(id); } catch (_) { /* ignore */ }
+      await closeAccountBrowser(acc);
+    }
+    launchChrome(acc, cfg.targetUrl, cfg, { visible: true });
+    return { ok: true, visible: true };
   } catch (e) {
     return { ok: false, status: 500, error: '启动 Chrome 失败: ' + e.message };
   }
@@ -147,7 +163,7 @@ export async function checkAccount(id) {
     const conn = await getConnection(account);
     const login = await checkLogin(conn);
     if (login.loggedOut) {
-      result = { state: 'login_required', message: login.guest ? '页面处于访客状态，请在该 Chrome 窗口登录' : '页面在登录页，请登录', url: login.url };
+      result = { state: 'login_required', message: login.guest ? '页面处于访客状态，需要登录：点「显示窗口登录」在浏览器里登录 chatgpt.com' : '页面在登录页，需要登录：点「显示窗口登录」在浏览器里登录 chatgpt.com', url: login.url };
     } else {
       const p = await probeInput(conn);
       result = p.found

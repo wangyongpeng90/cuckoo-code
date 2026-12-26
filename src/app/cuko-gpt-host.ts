@@ -173,9 +173,21 @@ export function getCukoGptStatus(): any {
   return {
     ...s,
     enabled: isCukoGptEnabled(),
+    headless: svc.getRuntimeConfig().headless !== false,
     providerId: CUKO_GPT_PROVIDER_ID,
     providerName: CUKO_GPT_PROVIDER_NAME,
   };
+}
+
+/**
+ * 切换浏览器运行方式：headless=true 后台无窗口（默认），false 显示窗口。
+ * 写 config.json，对之后拉起的 Chrome 生效（已运行的实例不受影响；要登录点账号行的「显示窗口登录」）。
+ */
+export async function setCukoGptHeadless(headless: boolean): Promise<{ ok: boolean; headless?: boolean; error?: string }> {
+  const svc = getCukoGptService();
+  const w = svc.setBrowserHeadless(!!headless);
+  if (!w || !w.ok) return { ok: false, error: (w && w.error) || '保存浏览器运行方式失败' };
+  return { ok: true, headless: w.headless };
 }
 
 /** 用系统默认浏览器打开内置服务的管理台（http://127.0.0.1:<port>/） */

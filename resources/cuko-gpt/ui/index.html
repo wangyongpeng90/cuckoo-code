@@ -105,7 +105,7 @@ async function loadAccounts() {
       '<td class="' + (a.status === 'online' ? 'ok' : 'muted') + '">' + esc(a.status) + (a.busy ? ' · <span class="warn">处理中</span>' : '') + '</td>' +
       '<td><select data-act="profile">' + profileOptions(a.profileId || 'default') + '</select></td>' +
       '<td class="health">-</td>' +
-      '<td><button data-act="open">打开</button><button data-act="health">检查</button><button data-act="rename">改名</button><button data-act="del" class="danger">删除</button></td>' +
+      '<td><button data-act="open" title="关闭后台实例，在前台打开 Chrome 窗口登录">显示窗口登录</button><button data-act="health">检查</button><button data-act="rename">改名</button><button data-act="del" class="danger">删除</button></td>' +
       '</tr>').join('');
   } catch (e) { tb.innerHTML = '<tr><td colspan="7" class="bad">加载失败: ' + esc(e.message) + '</td></tr>'; }
 }

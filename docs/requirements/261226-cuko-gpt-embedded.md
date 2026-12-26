@@ -167,3 +167,26 @@ updated: 2026-12-26
 3. 关闭服务后 Provider 仍在列表里，选中它的模型发消息会连接失败（设置页有状态提示，可在 Cuko API 设置里手动删除该 Provider）。
 4. 自动同步只在服务启动成功时进行；若用户手动删除了 Provider `cuko-gpt`，下次启动会重新创建。
 5. 非 Windows 平台 Chrome 路径靠 `chromePath` 配置或常见路径探测（macOS 已加 `/Applications/Google Chrome.app/...`）。
+
+---
+
+## 追加：后台运行浏览器（不显示窗口）
+
+**问题**：整合版启动 Chrome 时会在前台弹出窗口；服务按需拉起浏览器（首次请求 / 应用启动后）时抢焦点，日常使用干扰大。
+
+**方案**：
+
+1. **运行时配置**：`config.json` 新增 `headless`（默认 `true`）。`resolveRuntimeConfig()` 返回 `headless`，`writeRuntimeHeadless()` 负责持久化；设置页开关 / IPC `cuko-gpt:set-headless` 修改，对之后拉起的 Chrome 生效，无需重启服务。
+2. **启动参数**（`core.js` 的 `buildChromeArgs()`，纯函数便于测试）：
+   - 默认无头：`--headless=new --window-size=1280,900 --hide-scrollbars --mute-audio`；
+   - UA 处理：`--headless=new` 默认 UA 带 `HeadlessChrome/`，用本机 Chrome 真实版本号（Windows 读安装目录版本子目录，macOS/Linux 跑 `chrome --version`）拼成普通 Chrome UA，通过 `--user-agent=` 传入；`extraArgs` 里自己写了 `--user-agent` 时不覆盖；
+   - `opts.visible = true` 强制可见窗口（登录用），不带上述无头参数。
+3. **账号操作**（`admin.js`）：
+   - `createAccount` 按默认配置在后台启动；
+   - `openAccount`（设置页「显示窗口登录」/ HTTP `POST /api/accounts/:id/open`）改为异步：若当前是后台无头实例，先 `closeConnection` + `closeAccountBrowser`（CDP `Browser.close` 优雅退出，等端口释放，Cookie 落盘），再以 `{ visible: true }` 启动同一 `profiles/<modelId>`；已经在前台窗口运行时只把窗口提到前台；账号处理请求中（`activeModels`）拒绝切换；
+   - `deleteAccount` 在删除（尤其是 purge 登录数据）前先关闭该账号的 Chrome，避免目录被占用；
+   - 登录态检查 `login_required` 的提示改为「点『显示窗口登录』…」。
+4. **设置页**：服务卡片增加「后台运行 Chrome（不显示窗口）」复选框；账号行按钮「打开」改为「显示窗口登录」；添加账号按钮 / 提示 / 使用步骤文案同步更新。
+5. **兼容**：HTTP `/api/info` 返回 `headless`；原管理台按钮同步改名。旧数据目录没有 `headless` 字段时按默认 `true` 处理。
+
+**测试**：`test/cuko-gpt-background.test.js` 覆盖启动参数（默认无头 / visible / 显式覆盖 / UA / extraArgs）、配置持久化、`/api/info`、关闭未运行浏览器、openAccount 404；沙箱内用真实 Chromium 验证了无头启动、CDP 页面 target 出现、UA 不含 `HeadlessChrome`、`closeAccountBrowser` 能关闭实例并释放端口。

@@ -117,6 +117,7 @@ const cukoGptAPI = {
   stop: () => ipcRenderer.invoke('cuko-gpt:stop'),
   restart: () => ipcRenderer.invoke('cuko-gpt:restart'),
   setPort: (port: number) => ipcRenderer.invoke('cuko-gpt:set-port', port),
+  setHeadless: (headless: boolean) => ipcRenderer.invoke('cuko-gpt:set-headless', headless),
   listAccounts: () => ipcRenderer.invoke('cuko-gpt:list-accounts'),
   addAccount: (data: any) => ipcRenderer.invoke('cuko-gpt:add-account', data),
   updateAccount: (id: string, patch: any) => ipcRenderer.invoke('cuko-gpt:update-account', id, patch),

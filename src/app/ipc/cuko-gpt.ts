@@ -16,6 +16,7 @@ import {
   stopCukoGpt,
   restartCukoGpt,
   setCukoGptPort,
+  setCukoGptHeadless,
   syncProviderToCuko,
   openCukoGptAdmin,
   openCukoGptDataDir,
@@ -78,6 +79,13 @@ export function registerCukoGptIpc(): void {
   ipcMain.handle('cuko-gpt:set-port', async (_event: any, port: number) => {
     try {
       const r = await setCukoGptPort(Number(port));
+      return { ...r, ...getCukoGptStatus() };
+    } catch (e) { return fail(e); }
+  });
+
+  ipcMain.handle('cuko-gpt:set-headless', async (_event: any, headless: boolean) => {
+    try {
+      const r = await setCukoGptHeadless(!!headless);
       return { ...r, ...getCukoGptStatus() };
     } catch (e) { return fail(e); }
   });

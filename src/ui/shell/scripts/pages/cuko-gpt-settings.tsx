@@ -25,6 +25,7 @@ function gptApi(): any {
     stop: s.cukoGptStop,
     restart: s.cukoGptRestart,
     setPort: s.cukoGptSetPort,
+    setHeadless: s.cukoGptSetHeadless,
     listAccounts: s.cukoGptListAccounts,
     addAccount: s.cukoGptAddAccount,
     updateAccount: s.cukoGptUpdateAccount,
@@ -145,6 +146,7 @@ export function CukoGptSettings() {
   const running = !!(status && status.running);
   const enabled = !!(status && status.enabled);
   const baseUrl = (status && status.baseUrl) || '';
+  const headless = status ? status.headless !== false : true;
 
   // ===== 服务状态卡 =====
   const statusCard = createElement('div', { style: cardStyle },
@@ -193,6 +195,19 @@ export function CukoGptSettings() {
       createElement('button', { style: { ...linkBtn, marginLeft: 'auto' }, onClick: () => api.openAdmin() }, '浏览器打开管理台'),
       createElement('button', { style: linkBtn, onClick: () => api.openDataDir() }, '打开数据目录'),
     ),
+    createElement('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' as const } },
+      createElement('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: 'var(--ck-text)', cursor: 'pointer' } },
+        createElement('input', {
+          type: 'checkbox',
+          checked: headless,
+          disabled: busy !== '',
+          onChange: (e: any) => run('headless', () => api.setHeadless(!!e.target.checked),
+            e.target.checked ? '已切换为后台运行（不显示窗口）' : '已切换为显示浏览器窗口'),
+        }),
+        '后台运行 Chrome（不显示窗口）',
+      ),
+      createElement('span', { style: muted }, '默认开启：自动拉起的 Chrome 以无头模式在后台运行，不会弹窗；需要登录时点账号行的「显示窗口登录」。'),
+    ),
     createElement('div', { style: muted },
       '数据目录：', createElement('code', null, status?.dataDir || '-'),
       status?.logFile ? createElement('span', null, ' · 日志：', createElement('code', null, status.logFile)) : null,
@@ -201,7 +216,7 @@ export function CukoGptSettings() {
 
   // ===== 账号卡 =====
   const accountRows = accounts.length === 0
-    ? createElement('tr', null, createElement('td', { colSpan: 7, style: { ...tdStyle, color: 'var(--ck-text-2)', textAlign: 'center' as const } }, '还没有账号：在下面添加一个模型 ID，会弹出独立 Chrome 让你登录 chatgpt.com'))
+    ? createElement('tr', null, createElement('td', { colSpan: 7, style: { ...tdStyle, color: 'var(--ck-text-2)', textAlign: 'center' as const } }, '还没有账号：在下面添加一个模型 ID（浏览器会在后台启动），首次使用点「显示窗口登录」登录 chatgpt.com'))
     : accounts.map((a: any) => {
         const h = health[a.modelId];
         return createElement('tr', { key: a.modelId },
@@ -221,7 +236,7 @@ export function CukoGptSettings() {
             }, allProfiles(profiles).map((p: any) => createElement('option', { key: p.id, value: p.id }, p.name))),
           ),
           createElement('td', { style: { ...tdStyle, whiteSpace: 'nowrap' as const } },
-            createElement('button', { style: { ...linkBtn, color: 'var(--ck-text)' }, onClick: () => run('open-' + a.modelId, () => api.openAccount(a.modelId)) }, '打开'),
+            createElement('button', { style: { ...linkBtn, color: 'var(--ck-text)' }, title: '关闭后台实例，在前台打开 Chrome 窗口登录 chatgpt.com', onClick: () => run('open-' + a.modelId, () => api.openAccount(a.modelId), '已打开前台 Chrome 窗口，请登录 chatgpt.com') }, '显示窗口登录'),
             createElement('button', {
               style: { ...linkBtn, color: 'var(--ck-text)', marginLeft: '8px' },
               onClick: async () => {
@@ -262,8 +277,8 @@ export function CukoGptSettings() {
   const accountCard = createElement('div', { style: cardStyle },
     createElement('div', { style: titleStyle }, '账号（模型）'),
     createElement('div', { style: muted },
-      '每个账号对应 Cuko 里的一个模型。添加后会启动一个独立 Chrome（独立用户数据目录，调试端口从 9333 自动递增），',
-      '在弹出的窗口里登录 chatgpt.com 即可；登录态保存在数据目录的 profiles/<模型 ID> 下，下次启动仍在。',
+      '每个账号对应 Cuko 里的一个模型。添加后会在后台启动一个独立 Chrome（无窗口，独立用户数据目录，调试端口从 9333 自动递增）；',
+      '首次使用点账号行的「显示窗口登录」，在弹出的窗口里登录 chatgpt.com 即可；登录态保存在数据目录的 profiles/<模型 ID> 下，下次启动仍在。',
     ),
     createElement('div', { style: { overflowX: 'auto' as const } },
       createElement('table', { style: { width: '100%', borderCollapse: 'collapse' as const } },
@@ -292,14 +307,14 @@ export function CukoGptSettings() {
         disabled: busy !== '' || !newId.trim(),
         onClick: async () => {
           const r = await run('add', () => api.addAccount({ modelId: newId.trim(), displayName: newName.trim(), profileId: newProfile }),
-            '已添加账号并启动 Chrome，请在弹出的窗口里登录 chatgpt.com');
+            '已添加账号（浏览器在后台启动）；首次使用请点账号行的「显示窗口登录」');
           if (r && r.ok) { setNewId(''); setNewName(''); }
         },
-      }, busy === 'add' ? '添加中…' : '添加并启动 Chrome'),
+      }, busy === 'add' ? '添加中…' : '添加账号'),
     ),
     createElement('div', { style: muted },
       '模型 ID 只能用英文、数字、下划线、中划线；添加后 Cuko 里会自动出现同名模型（Provider：' + (status?.providerName || 'ChatGPT 网页版（内置）') + '）。',
-      '若 Chrome 没弹出来：点账号行的「打开」，或到下面的配置方案里填 Chrome 路径。',
+      '需要登录或看不到浏览器：点账号行的「显示窗口登录」；找不到 Chrome 时到下面的配置方案里填 Chrome 路径。',
     ),
   );
 
@@ -360,7 +375,7 @@ export function CukoGptSettings() {
   const guideCard = createElement('div', { style: cardStyle },
     createElement('div', { style: titleStyle }, '怎么用'),
     createElement('ol', { style: { ...muted, margin: 0, paddingLeft: '18px' } },
-      createElement('li', null, '上面添加账号（模型 ID）→ 弹出的独立 Chrome 里登录 chatgpt.com；'),
+      createElement('li', null, '上面添加账号（模型 ID）→ 点账号行的「显示窗口登录」，在弹出的独立 Chrome 里登录 chatgpt.com（平时浏览器在后台无窗口运行）；'),
       createElement('li', null, '点账号行的「检查」，显示「正常」就说明登录态可用；'),
       createElement('li', null, '账号会自动同步成 Cuko 的模型提供商「ChatGPT 网页版（内置）」，在 Cuko 窗口的模型选择器里选它即可；'),
       createElement('li', null, '也可以在 Cuko 的「Cuko API」设置页里看到这个 Provider，并手动点「获取可用模型」刷新。'),
