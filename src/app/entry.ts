@@ -106,6 +106,7 @@ import { registerIpcHandlers } from './ipc/index.js';
 import { injectSessionDeps } from './ipc/session.js';
 import { buildChromeUserAgent, buildUserAgentMetadata } from '../infra/user-agent.js';
 import { initFeishu } from './ipc/feishu.js';
+import { initCukoGpt, stopCukoGpt } from './cuko-gpt-host.js';
 import { injectSubagentDeps, runAgent as runAgentImpl } from './subagent.js';
 import { injectAgentRunner, injectSubagentChecker } from '../tools/impl/run-agent.js';
 import { injectSettingReader } from '../tools/impl/read.js';
@@ -1589,6 +1590,9 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     setupAppMenu();
+    // [261226-cuko-gpt-embedded] 启动内置 ChatGPT Cuko API Provider（设置 → ChatGPT 本地服务 可关闭）。
+    // 失败不阻塞启动：端口被占用 / 数据目录不可写都只在设置页里显示错误。
+    initCukoGpt().catch((e: any) => console.warn('[cuko-gpt] 初始化失败:', (e && e.message) || e));
     // [261123-q4h7tn-cuko-openai] 把库里已有的明文 API 密钥迁移成密文。
     // 幂等：已加密的跳过；系统加密不可用（如 Linux 无密钥环）时整批跳过并告警，不静默降级。
     import('./secrets.js').then((m: any) => {
@@ -1664,6 +1668,7 @@ app.on('before-quit', (event: any) => {
   Promise.all([
     flushAllSessions().catch(() => {}),
     mcpClient.disconnectAll().catch(() => {}),
+    stopCukoGpt().catch(() => {}),
   ]).finally(() => {
     app.quit();
   });

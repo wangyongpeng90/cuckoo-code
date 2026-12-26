@@ -25,6 +25,20 @@
       </div>
     </div>
   </div>
+  <!-- [261226-cuko-gpt-embedded] 通用输入弹窗（ckPrompt 依赖：设置 → ChatGPT 本地服务 里改名 / 新建配置方案用）。
+       同样要和壳页面 partials/modals.html 里的 #input-modal 结构保持一致，否则 ckPrompt 直接返回 null。 -->
+  <div class="ck-modal-mask cuckoo-hidden" id="input-modal">
+    <div class="ck-modal">
+      <span class="ck-modal-title" id="input-modal-title">输入</span>
+      <div class="ck-field">
+        <input class="ck-input" id="input-modal-value" placeholder="" />
+      </div>
+      <div class="ck-modal-foot">
+        <button class="ck-btn ck-btn-secondary" id="input-modal-cancel">取消</button>
+        <button class="ck-btn ck-btn-primary" id="input-modal-ok">确定</button>
+      </div>
+    </div>
+  </div>
   <script>
     // 首帧前先按当前系统 / 应用配色决定明暗，避免从深色闪到浅色。
     // 运行时的精确同步由 app.tsx 的 useCukoTheme（theme-get / theme-changed）负责。

@@ -108,3 +108,28 @@ const shellAPI = {
 };
 
 contextBridge.exposeInMainWorld('shellAPI', shellAPI);
+
+// [261226-cuko-gpt-embedded] 内置 ChatGPT Cuko API Provider 管理（设置页「ChatGPT 本地服务」用）
+const cukoGptAPI = {
+  getStatus: () => ipcRenderer.invoke('cuko-gpt:get-status'),
+  setEnabled: (enabled: boolean) => ipcRenderer.invoke('cuko-gpt:set-enabled', enabled),
+  start: () => ipcRenderer.invoke('cuko-gpt:start'),
+  stop: () => ipcRenderer.invoke('cuko-gpt:stop'),
+  restart: () => ipcRenderer.invoke('cuko-gpt:restart'),
+  setPort: (port: number) => ipcRenderer.invoke('cuko-gpt:set-port', port),
+  setHeadless: (headless: boolean) => ipcRenderer.invoke('cuko-gpt:set-headless', headless),
+  listAccounts: () => ipcRenderer.invoke('cuko-gpt:list-accounts'),
+  addAccount: (data: any) => ipcRenderer.invoke('cuko-gpt:add-account', data),
+  updateAccount: (id: string, patch: any) => ipcRenderer.invoke('cuko-gpt:update-account', id, patch),
+  deleteAccount: (id: string, purge: boolean) => ipcRenderer.invoke('cuko-gpt:delete-account', id, purge),
+  openAccount: (id: string) => ipcRenderer.invoke('cuko-gpt:open-account', id),
+  checkAccount: (id: string) => ipcRenderer.invoke('cuko-gpt:check-account', id),
+  listProfiles: () => ipcRenderer.invoke('cuko-gpt:list-profiles'),
+  createProfile: (data: any) => ipcRenderer.invoke('cuko-gpt:create-profile', data),
+  updateProfile: (id: string, data: any) => ipcRenderer.invoke('cuko-gpt:update-profile', id, data),
+  deleteProfile: (id: string) => ipcRenderer.invoke('cuko-gpt:delete-profile', id),
+  syncProvider: () => ipcRenderer.invoke('cuko-gpt:sync-provider'),
+  openAdmin: () => ipcRenderer.invoke('cuko-gpt:open-admin'),
+  openDataDir: () => ipcRenderer.invoke('cuko-gpt:open-data-dir'),
+};
+contextBridge.exposeInMainWorld('cukoGptAPI', cukoGptAPI);
