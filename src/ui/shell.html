@@ -31330,13 +31330,22 @@ body {
     (0, import_react10.useEffect)(() => {
       mounted.current = true;
       refreshAll();
+      let polling = false;
       const timer = setInterval(() => {
-        loadStatus();
-        loadAccounts();
+        if (polling || document.visibilityState === "hidden") return;
+        polling = true;
+        Promise.all([loadStatus(), loadAccounts()]).finally(() => {
+          polling = false;
+        });
       }, 5e3);
+      const onVisibility = () => {
+        if (document.visibilityState === "visible") refreshAll();
+      };
+      document.addEventListener("visibilitychange", onVisibility);
       return () => {
         mounted.current = false;
         clearInterval(timer);
+        document.removeEventListener("visibilitychange", onVisibility);
       };
     }, []);
     (0, import_react10.useEffect)(() => {

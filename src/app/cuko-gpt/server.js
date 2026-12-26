@@ -502,22 +502,58 @@ async function handleCukoRequest(req, body, res) {
   }
 }
 
+const MAX_BODY_BYTES = 50 * 1024 * 1024;
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 50 * 1024 * 1024) reject(new Error('body too large')); });
-    req.on('end', () => resolve(data));
-    req.on('error', reject);
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    req.on('data', (c) => {
+      if (settled) return;
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        settled = true;
+        const err = new Error('请求体过大（上限 50MB）');
+        err.code = 'body_too_large';
+        reject(err);
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => { if (!settled) { settled = true; resolve(Buffer.concat(chunks).toString('utf8')); } });
+    req.on('error', (e) => { if (!settled) { settled = true; reject(e); } });
   });
 }
 
 /**
+ * 只接受本机请求：Host 必须是回环地址；带 Origin 时必须同源。
+ * 服务没有鉴权，如果任意网页都能 fetch 127.0.0.1:3001，就能偷偷改账号 / 删数据 / 消耗 ChatGPT 额度。
+ * Cuko 客户端（主进程 fetch）不带 Origin，正常放行。
+ */
+function isAllowedLocalRequest(req) {
+  const host = String(req.headers.host || '').trim().toLowerCase();
+  if (!host) return false;
+  const hostname = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
+  if (hostname !== '127.0.0.1' && hostname !== 'localhost' && hostname !== '[::1]') return false;
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      const u = new URL(origin);
+      if (u.protocol !== 'http:' || u.host.toLowerCase() !== host) return false;
+    } catch (_) { return false; }
+  }
+  return true;
+}
+
+/**
  * 创建 HTTP 服务（不监听；由 service.start 调用 server.listen）。
- * @param {{version?:string, adminHtmlPath?:string}} [options]
+ * @param {{version?:string, adminHtmlPath?:string, skipChrome?:boolean}} [options]
  */
 export function createCukoServer(options = {}) {
   const version = options.version || '0.0.0';
   const adminHtmlPath = options.adminHtmlPath || '';
+  const skipChrome = options.skipChrome === true;
 
   function readAdminHtml() {
     if (adminHtmlPath) return fs.readFileSync(adminHtmlPath, 'utf8');
@@ -525,6 +561,11 @@ export function createCukoServer(options = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
+    if (!isAllowedLocalRequest(req)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden: only local requests are allowed');
+      return;
+    }
     const url = new URL(req.url, 'http://127.0.0.1');
     const pathname = url.pathname;
 
@@ -586,7 +627,7 @@ export function createCukoServer(options = {}) {
       if (req.method === 'POST' && pathname === '/api/accounts') {
         const data = await readJson();
         if (!data) { json(400, { error: '请求体不是有效 JSON' }); return; }
-        const r = admin.createAccount(data);
+        const r = await admin.createAccount(data, { skipChrome });
         if (!r.ok) { json(r.status || 400, { error: r.error }); return; }
         json(200, { success: true, account: r.account });
         return;
@@ -657,9 +698,10 @@ export function createCukoServer(options = {}) {
     } catch (e) {
       console.error('[cuko-gpt] HTTP 错误:', e && e.message);
       try {
+        const tooLarge = !!(e && e.code === 'body_too_large');
         const message = (e && e.message) || 'HTTP 服务内部错误';
         if (!res.headersSent && !res.writableEnded) {
-          sendHttpError(res, 500, 'internal_error', message);
+          sendHttpError(res, tooLarge ? 413 : 500, tooLarge ? 'invalid_request' : 'internal_error', message);
         } else if (!res.writableEnded) {
           if (req.method === 'POST' && pathname === '/v1/responses') {
             writeSse(res, 'error', { code: 'internal_error', message });

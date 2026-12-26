@@ -190,3 +190,17 @@ updated: 2026-12-26
 5. **兼容**：HTTP `/api/info` 返回 `headless`；原管理台按钮同步改名。旧数据目录没有 `headless` 字段时按默认 `true` 处理。
 
 **测试**：`test/cuko-gpt-background.test.js` 覆盖启动参数（默认无头 / visible / 显式覆盖 / UA / extraArgs）、配置持久化、`/api/info`、关闭未运行浏览器、openAccount 404；沙箱内用真实 Chromium 验证了无头启动、CDP 页面 target 出现、UA 不含 `HeadlessChrome`、`closeAccountBrowser` 能关闭实例并释放端口。
+
+---
+
+## 追加：代码优化与健壮性（PR 前整理）
+
+1. **退出 / 停止服务时优雅关闭所有账号的 Chrome**：Chrome 是 `detached` 启动的，原实现退出应用后后台无头实例会残留（占内存、占登录数据目录）。`core.js` 新增 `closeAllAccountBrowsers()`（并行 `CDP Browser.close`，带短探测超时），`service.stop()` 在关闭 HTTP 服务前调用；`before-quit` 已经会等待 `stopCukoGpt()`，退出时 Cookie 也能落盘。
+2. **端口切换失败自动回滚**：`setCukoGptPort()` 记录原端口，新端口重启失败（被占用等）时把 `config.json` 写回原端口并重新拉起服务，返回「已恢复原端口」提示，不再让服务停在不可用状态。
+3. **调试端口占用自动跳过**：`createAccount()` 改为异步，按「已有最大端口 + 1」逐个探测端口是否可绑定（`net.Server.listen`），跳过被其它程序或残留 Chrome 占用的端口；账号新增用 Promise 链串行化，避免并发添加拿到同一端口。
+4. **HTTP 服务只接受本机同源请求**：`server.js` 校验 `Host` 必须是回环地址（`127.0.0.1` / `localhost` / `[::1]`），带 `Origin` 时必须同源，否则 403。防止任意网页通过 `fetch('http://127.0.0.1:3001/...')` 偷改账号 / 删数据 / 消耗额度；Cuko 主进程请求不带 `Origin`，不受影响。
+5. **请求体超限返回 413**：`readBody()` 累计字节数（上限 50MB），超限抛 `body_too_large`，外层统一返回 `413 invalid_request`。
+6. **测试隔离**：`skipChrome` 透传到 `createCukoServer()` 的 HTTP 添加账号路由，测试里不再误拉起真实 Chrome；`admin.js` 复用 `core.portReady()`，去掉重复的端口探测实现。
+7. **设置页轮询**：页面隐藏（`document.visibilityState === 'hidden'`）时跳过 5s 轮询，上一次未完成时防重入，切回可见时立即刷新。
+8. **测试**：新增本机来源校验（跨站 403 / 同源与无 Origin 放行）、调试端口占用跳过、端口切换失败回滚、批量关闭浏览器等用例；cuko-gpt 相关 3 个测试文件共 45 个用例通过，全量 1266 通过（9 个失败为上游基线既有问题）。
+

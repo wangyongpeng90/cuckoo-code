@@ -15,6 +15,7 @@ import { ensureRuntimeConfigFile, resolveRuntimeConfig, writeRuntimePort, writeR
 import { initLogFile, teeConsoleToFile, closeLogFile } from './logger.js';
 import { createCukoServer, reloadSessions } from './server.js';
 import { closeAllConnections } from './cdp-connection.js';
+import { closeAllAccountBrowsers } from './core.js';
 import * as admin from './admin.js';
 
 /**
@@ -58,7 +59,7 @@ export function createCukoGptService(options = {}) {
         logFile = initLogFile();
         teeConsoleToFile();
         reloadSessions();
-        const srv = createCukoServer({ version, adminHtmlPath });
+        const srv = createCukoServer({ version, adminHtmlPath, skipChrome });
         await new Promise((resolve) => {
           let settled = false;
           const done = (ok, err) => {
@@ -97,6 +98,9 @@ export function createCukoGptService(options = {}) {
     running = false;
     if (srv) {
       try { await closeAllConnections(); } catch (_) {}
+      // Chrome 是 detached 启动的：停止服务 / 退出应用时主动优雅关闭，
+      // 避免后台无头实例残留（占内存、占登录数据目录），并让 Cookie 落盘。
+      try { await closeAllAccountBrowsers(3); } catch (_) {}
       await new Promise((resolve) => {
         let done = false;
         const finish = () => { if (done) return; done = true; resolve(); };

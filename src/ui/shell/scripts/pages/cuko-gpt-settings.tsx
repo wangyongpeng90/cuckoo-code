@@ -112,8 +112,20 @@ export function CukoGptSettings() {
   useEffect(() => {
     mounted.current = true;
     refreshAll();
-    const timer = setInterval(() => { loadStatus(); loadAccounts(); }, 5000);
-    return () => { mounted.current = false; clearInterval(timer); };
+    // 轮询只在页面可见时进行，且上一次没跑完就跳过，避免隐藏窗口时白白探测端口
+    let polling = false;
+    const timer = setInterval(() => {
+      if (polling || document.visibilityState === 'hidden') return;
+      polling = true;
+      Promise.all([loadStatus(), loadAccounts()]).finally(() => { polling = false; });
+    }, 5000);
+    const onVisibility = () => { if (document.visibilityState === 'visible') refreshAll(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      mounted.current = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   // 当前选中的配置方案 → 回填 JSON 编辑框

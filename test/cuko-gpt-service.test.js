@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import { createCukoGptService } from '../src/app/cuko-gpt/index.js';
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cuko-gpt-service-test-'));
@@ -165,6 +166,22 @@ describe('账号管理', () => {
     const models = await api('GET', '/v1/models');
     expect(models.json.data).toEqual([]);
   });
+
+  it('调试端口被其它程序占用时自动跳过，避免新账号 Chrome 起不来', async () => {
+    const blocker = net.createServer();
+    await new Promise((resolve, reject) => {
+      blocker.once('error', reject);
+      blocker.listen(9333, '127.0.0.1', resolve);
+    });
+    try {
+      const r = await api('POST', '/api/accounts', { modelId: 'gpt-port' });
+      expect(r.status).toBe(200);
+      expect(r.json.account.debugPort).toBe(9334);
+    } finally {
+      await new Promise((resolve) => blocker.close(resolve));
+      await api('DELETE', '/api/accounts/gpt-port?purge=1');
+    }
+  });
 });
 
 describe('配置方案', () => {
@@ -260,5 +277,27 @@ describe('POST /v1/responses 请求校验（不触达 Chrome）', () => {
     expect(res.status).toBe(400);
     const j = await res.json();
     expect(j.code).toBe('invalid_request');
+  });
+});
+
+describe('本机来源校验（防止任意网页调用本地服务）', () => {
+  it('跨站 Origin 的读写请求都被拒绝', async () => {
+    const get = await fetch(base + '/api/accounts', { headers: { Origin: 'https://evil.example' } });
+    expect(get.status).toBe(403);
+    const post = await fetch(base + '/api/accounts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({ modelId: 'evil' }),
+    });
+    expect(post.status).toBe(403);
+    const models = await fetch(base + '/v1/models', { headers: { Origin: 'https://evil.example' } });
+    expect(models.status).toBe(403);
+  });
+
+  it('同源 Origin 与无 Origin（Cuko 主进程请求）正常放行', async () => {
+    const same = await fetch(base + '/api/info', { headers: { Origin: base } });
+    expect(same.status).toBe(200);
+    const noOrigin = await fetch(base + '/api/info');
+    expect(noOrigin.status).toBe(200);
   });
 });

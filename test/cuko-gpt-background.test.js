@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createCukoGptService } from '../src/app/cuko-gpt/index.js';
-import { buildChromeArgs, closeAccountBrowser, getLaunchMode, resolveProfile } from '../src/app/cuko-gpt/core.js';
+import {
+  buildChromeArgs, closeAccountBrowser, closeAllAccountBrowsers, getLaunchMode, resolveProfile,
+} from '../src/app/cuko-gpt/core.js';
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cuko-gpt-bg-test-'));
 let svc;
@@ -118,5 +120,16 @@ describe('关闭浏览器', () => {
     const r = await svc.openAccount('no-such-account');
     expect(r.ok).toBe(false);
     expect(r.status).toBe(404);
+  });
+
+  it('批量关闭：没有账号或账号离线时安全返回 0', async () => {
+    expect(await closeAllAccountBrowsers(1, 200)).toBe(0);
+    const a = await svc.createAccount({ modelId: 'offline-acc' });
+    expect(a.ok).toBe(true);
+    try {
+      expect(await closeAllAccountBrowsers(1, 200)).toBe(0);
+    } finally {
+      await svc.deleteAccount('offline-acc', true);
+    }
   });
 });

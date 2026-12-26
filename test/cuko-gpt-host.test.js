@@ -161,6 +161,29 @@ describe('内置 ChatGPT 服务宿主', () => {
     expect(host.getCukoGptStatus().port).toBe(before.port);
   });
 
+  it('新端口被占用：自动回滚原端口并恢复服务', async () => {
+    const before = host.getCukoGptStatus();
+    const blocker = net.createServer();
+    await new Promise((resolve, reject) => {
+      blocker.once('error', reject);
+      blocker.listen(0, '127.0.0.1', resolve);
+    });
+    const busyPort = blocker.address().port;
+    try {
+      const r = await host.setCukoGptPort(busyPort);
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain('已恢复原端口');
+      const st = host.getCukoGptStatus();
+      expect(st.running).toBe(true);
+      expect(st.port).toBe(before.port);
+      expect(providerRow().base_url).toBe(before.baseUrl);
+      const res = await fetch(st.baseUrl + '/v1/models');
+      expect(res.status).toBe(200);
+    } finally {
+      await new Promise((resolve) => blocker.close(resolve));
+    }
+  });
+
   it('关闭：服务停止，Provider 与模型保留', async () => {
     const r = await host.setCukoGptEnabled(false);
     expect(r.ok).toBe(true);

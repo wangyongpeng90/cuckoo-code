@@ -187,9 +187,9 @@ function getLaunchMode(modelId) {
 }
 
 /** 调试端口是否可连接 */
-async function portReady(port) {
+async function portReady(port, timeoutMs = 800) {
   try {
-    const r = await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(800) });
+    const r = await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(timeoutMs) });
     return r.ok;
   } catch (_) { return false; }
 }
@@ -198,9 +198,9 @@ async function portReady(port) {
  * 关闭某个账号的 Chrome（通过 CDP Browser.close 优雅退出，确保 Cookie 落盘）。
  * 用于「显示窗口登录」前把后台实例换成前台窗口、删除账号前释放登录数据目录。
  */
-async function closeAccountBrowser(account, maxSec = 5) {
+async function closeAccountBrowser(account, maxSec = 5, probeMs = 800) {
   if (!account || !account.debugPort) return false;
-  if (!(await portReady(account.debugPort))) {
+  if (!(await portReady(account.debugPort, probeMs))) {
     launchModes.delete(account.modelId);
     return false;
   }
@@ -223,13 +223,28 @@ async function closeAccountBrowser(account, maxSec = 5) {
   }
   const rounds = Math.max(2, Math.ceil(maxSec * 4));
   for (let i = 0; i < rounds; i++) {
-    if (!(await portReady(account.debugPort))) {
+    if (!(await portReady(account.debugPort, probeMs))) {
       launchModes.delete(account.modelId);
       return true;
     }
     await new Promise(r => setTimeout(r, 250));
   }
   return false;
+}
+
+/**
+ * 关闭所有账号的 Chrome（并行）。
+ * 用于停止服务 / 退出应用：Chrome 是 detached 启动的，不主动关会残留在后台
+ * （无头实例用户看不见，还会一直占着登录数据目录和内存）。
+ * 返回实际关掉的实例数。
+ */
+async function closeAllAccountBrowsers(maxSec = 3, probeMs = 300) {
+  const accounts = getAccounts();
+  if (accounts.length === 0) return 0;
+  const results = await Promise.all(accounts.map(async (acc) => {
+    try { return await closeAccountBrowser(acc, maxSec, probeMs); } catch (_) { return false; }
+  }));
+  return results.filter(Boolean).length;
 }
 
 /** 轮询调试端口就绪 */
@@ -244,5 +259,6 @@ async function waitPort(account, maxSec) {
 
 export {
   getAccounts, saveAccounts, getProfiles, saveProfiles, resolveProfile,
-  launchChrome, buildChromeArgs, buildHeadlessUserAgent, closeAccountBrowser, getLaunchMode, waitPort, findChrome, activeModels,
+  launchChrome, buildChromeArgs, buildHeadlessUserAgent, closeAccountBrowser, closeAllAccountBrowsers,
+  getLaunchMode, portReady, waitPort, findChrome, activeModels,
 };

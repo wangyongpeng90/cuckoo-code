@@ -191,7 +191,7 @@ Cuko 窗口 ──HTTP/SSE──▶ 内置服务(127.0.0.1:3001) ──CDP──
 
 ### 管理能力（设置页）
 
-- **服务**：开关（默认开启，关闭后内置模型不可用、配置保留）、重启、改端口（自动重启并同步 Provider 地址）、后台运行 Chrome 开关（默认开）、浏览器打开管理台、打开数据目录；
+- **服务**：开关（默认开启，关闭后内置模型不可用、配置保留；停止服务 / 退出应用时会优雅关闭所有账号的后台 Chrome）、重启、改端口（自动重启并同步 Provider 地址，新端口不可用会自动回滚原端口）、后台运行 Chrome 开关（默认开）、浏览器打开管理台、打开数据目录；
 - **账号**：添加（后台启动）/ 显示窗口登录 / 登录健康检查 / 改名 / 切换配置方案 / 删除（可选是否连同 Chrome 登录数据一起删，删除前会先关闭该账号的 Chrome）；
 - **配置方案**：Chrome 路径、目标页面、等待区间、超时等（默认方案只读，可复制新建）；
 - **数据目录**：`<userData>/cuko-gpt/`（`accounts.json`、`config-profiles.json`、`config.json`、`sessions.json`、`profiles/<模型 ID>/`、`logs/`）。
@@ -203,6 +203,7 @@ Cuko 窗口 ──HTTP/SSE──▶ 内置服务(127.0.0.1:3001) ──CDP──
 - `GET /v1/models`、`POST /v1/responses`（Cuko API v1，SSE）
 - `GET /api/info`、`/api/accounts`、`/api/profiles`、`/api/accounts/:id/health` 等管理接口
 - 浏览器打开 `http://127.0.0.1:3001/` 仍是原管理台页面
+- 只接受本机同源请求（校验 Host 与 Origin），跨站网页无法调用；请求体上限 50MB（超限 413）
 
 实现细节与设计见 [docs/requirements/261226-cuko-gpt-embedded.md](docs/requirements/261226-cuko-gpt-embedded.md)。
 

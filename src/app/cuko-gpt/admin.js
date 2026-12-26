@@ -8,11 +8,12 @@
  * 统一返回 { ok, status?, error?, ... }，不抛异常（IPC 边界更好处理）。
  */
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { getDataDir } from './app-paths.js';
 import {
   getAccounts, saveAccounts, getProfiles, saveProfiles, resolveProfile, launchChrome,
-  closeAccountBrowser, getLaunchMode, activeModels,
+  closeAccountBrowser, getLaunchMode, portReady, activeModels,
 } from './core.js';
 import { DEFAULT_PROFILE_VALUES, FIELD_LABELS, validateProfile } from './default-config.js';
 import { getConnection, closeConnection } from './cdp-connection.js';
@@ -20,11 +21,26 @@ import { probeInput, checkLogin } from './chatgpt-driver.js';
 
 const MODEL_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
-async function probeDebugPort(port) {
-  try {
-    const r = await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(800) });
-    return r.ok;
-  } catch (_) { return false; }
+/** 端口是否能绑定（用来避开被其它程序占用的调试端口） */
+function isPortFree(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once('error', () => resolve(false));
+    srv.listen(port, '127.0.0.1', () => { srv.close(() => resolve(true)); });
+  });
+}
+
+/**
+ * 分配下一个可用调试端口：从已有账号最大端口 + 1 开始（至少 9333），
+ * 跳过被其它程序 / 残留 Chrome 占用的端口，避免新账号的 Chrome 起不来。
+ */
+async function allocateDebugPort(accounts) {
+  let port = accounts.reduce((m, a) => Math.max(m, Number(a.debugPort) || 0), 9332) + 1;
+  for (let i = 0; i < 100; i++, port++) {
+    if (await isPortFree(port)) return port;
+  }
+  return port;
 }
 
 /** 账号列表（带在线状态 / 是否处理中 / 生效方案名） */
@@ -36,7 +52,7 @@ export async function listAccounts() {
       ...a,
       profileId: a.profileId || 'default',
       profileName: eff.name,
-      status: (await probeDebugPort(a.debugPort)) ? 'online' : 'offline',
+      status: (await portReady(a.debugPort)) ? 'online' : 'offline',
       busy: activeModels.has(a.modelId),
     };
   }));
@@ -57,12 +73,24 @@ function profileExists(pid) {
   return !pid || pid === 'default' || getProfiles().some((p) => p.id === pid);
 }
 
+// 账号新增串行化：分配调试端口需要异步探测，避免并发添加拿到同一个端口
+let accountWriteChain = Promise.resolve();
+function withAccountLock(fn) {
+  const run = accountWriteChain.then(fn, fn);
+  accountWriteChain = run.catch(() => {});
+  return run;
+}
+
 /**
  * 新增账号（模型 ID 即客户端里用的 model），默认顺带启动独立 Chrome。
  * @param {{modelId?:string, displayName?:string, profileId?:string}} data
  * @param {{skipChrome?:boolean}} [opts] 测试时跳过真正拉起 Chrome
  */
 export function createAccount(data, opts = {}) {
+  return withAccountLock(() => createAccountLocked(data, opts));
+}
+
+async function createAccountLocked(data, opts = {}) {
   const body = data || {};
   const modelId = String(body.modelId || '').trim();
   if (!MODEL_ID_RE.test(modelId)) {
@@ -75,11 +103,11 @@ export function createAccount(data, opts = {}) {
   if (!profileExists(body.profileId)) {
     return { ok: false, status: 400, error: '指定的配置方案不存在' };
   }
-  const maxPort = accounts.reduce((m, a) => Math.max(m, Number(a.debugPort) || 0), 9332);
+  const debugPort = await allocateDebugPort(accounts);
   const account = {
     modelId,
     displayName: String(body.displayName || modelId).trim(),
-    debugPort: maxPort + 1,
+    debugPort,
     profileId: body.profileId || 'default',
     createdAt: Date.now(),
   };
@@ -138,7 +166,7 @@ export async function openAccount(id) {
   if (activeModels.has(id)) return { ok: false, status: 409, error: '该账号正在处理请求，请稍后再试' };
   const cfg = resolveProfile(acc).values;
   try {
-    const online = await probeDebugPort(acc.debugPort);
+    const online = await portReady(acc.debugPort);
     if (online && getLaunchMode(id) === 'visible') {
       launchChrome(acc, cfg.targetUrl, cfg, { visible: true });
       return { ok: true, visible: true, reused: true };

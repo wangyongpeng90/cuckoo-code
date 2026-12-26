@@ -154,14 +154,29 @@ export async function setCukoGptEnabled(enabled: boolean): Promise<{ ok: boolean
   return { ok: true, enabled: false };
 }
 
-/** 修改端口（写 config.json）；服务在跑就重启，并重新同步 Provider 地址 */
+/**
+ * 修改端口（写 config.json）；服务在跑就重启，并重新同步 Provider 地址。
+ * 新端口启动失败（被占用等）时自动回滚到原端口并恢复服务，避免服务停在不可用状态。
+ */
 export async function setCukoGptPort(port: number): Promise<{ ok: boolean; error?: string; port?: number }> {
   const svc = getCukoGptService();
+  const wasRunning = !!svc.getStatus().running;
+  const prevPort = svc.getRuntimeConfig().port;
   const w = svc.setPort(port);
   if (!w || !w.ok) return { ok: false, error: (w && w.error) || '保存端口失败' };
-  if (svc.getStatus().running) {
+  if (wasRunning) {
     const r = await restartCukoGpt();
-    if (!r.ok) return { ok: false, error: r.error || '重启失败' };
+    if (!r.ok) {
+      let rollbackNote = '';
+      try {
+        svc.setPort(prevPort);
+        const back = await startCukoGpt();
+        rollbackNote = back.ok ? '（已恢复原端口 ' + prevPort + '）' : '（恢复原端口也失败：' + (back.error || '未知错误') + '）';
+      } catch (e: any) {
+        rollbackNote = '（恢复原端口异常：' + ((e && e.message) || e) + '）';
+      }
+      return { ok: false, error: (r.error || '重启失败') + rollbackNote };
+    }
   }
   return { ok: true, port: svc.getStatus().port };
 }
